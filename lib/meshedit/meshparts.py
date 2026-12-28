@@ -15,8 +15,7 @@ a wrong guess costs a rebuild rather than the model.
 
 WHAT THIS DOES NOT DO
 ---------------------
-Only LOD 0 is described, because that is the only level the format work here
-covers (see meshfix). A multi-LOD mesh is reported and refused rather than
+Only LOD 0 is described. A multi-LOD mesh is reported and refused rather than
 half-edited: switching a part off at LOD 0 alone would make it reappear as the
 camera pulls back, which looks like the tool being broken.
 """

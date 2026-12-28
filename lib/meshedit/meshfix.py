@@ -61,12 +61,15 @@ That combination is correct whichever way the engine actually behaves:
 Either way we emit byte-for-byte what the retail game emits, which is the safest
 possible target.
 
-LIMITATION
-----------
-Only meshes with a single LOD are handled. Walking to LOD 1 would mean parsing the
-whole vertex/index buffer block, which we never fully mapped. Every costume mod
-checked so far ships exactly one LOD, so this covers them; the patcher refuses
-loudly rather than guessing if it meets a multi-LOD mesh.
+LEVELS OF DETAIL
+----------------
+Nearly every costume mod ships one LOD, but a mod can carry several, each with
+its own sections and its own buffers, and all of them have to be converted: the
+game draws the lower ones as the camera pulls back. Each LOD records the size of
+its buffers, which is what leads from one to the next (see _level_spans).
+
+The game's own models keep the buffers of their upper LODs in a separate file.
+Those are not handled; the patcher refuses loudly rather than guessing.
 """
 
 import struct
@@ -352,7 +355,8 @@ def _walk_vertex_buffers(data, sections_end):
             return None
         o += 4 + n_active * 2
 
-        q = o + 4 + 2                           # size prefix + stream strip flags
+        size_at = o                             # total size of these buffers
+        q = o + 4 + 2                           # that + stream strip flags
         dts = data[q]; q += 1                   # MultiSizeIndexContainer
         if dts not in (2, 4):
             return None
@@ -382,7 +386,7 @@ def _walk_vertex_buffers(data, sections_end):
     except Exception:
         return None
 
-    return dict(n_tex=n_tex, n_verts=n_verts,
+    return dict(size_at=size_at, n_tex=n_tex, n_verts=n_verts,
                 full_uv=full_uv, full_uv_off=full_uv_off,
                 high_tan=high_tan, high_tan_off=high_tan_off,
                 elem_off=elem_off, elem=elem, count=count, data=elem_off + 8,
@@ -448,6 +452,93 @@ def old_format(payload, sections_at, n_sections):
                                     or (buf["full_uv"] and buf["uv_elem"] == 8))
 
 
+def _level_spans(payload, first, n_lods):
+    """
+    [(start, end)] of every level of detail, or None if they cannot be told
+    apart for certain.
+
+    Each level ends where its recorded buffer size says it does. A wrong size
+    cannot slip through: the next level has to parse from exactly there, and
+    the last one has to stop at the object's six closing bytes, the first of
+    which repeats the number of levels stored in the object.
+    """
+    spans = []
+    o = first
+    try:
+        for _ in range(n_lods):
+            lod = skm.parse_level_header(payload, o)
+            if not lod["inlined"]:
+                return None
+            _, sections_end = detect_dup_verts(payload, lod["sections_at"],
+                                               lod["n_sections"])
+            buf = _walk_vertex_buffers(payload, sections_end)
+            if (buf is None or buf["elem"] not in (4, 8, 16)
+                    or buf["count"] != buf["n_verts"]):
+                return None
+            end = buf["size_at"] + 4 + u32(payload, buf["size_at"])
+            if end < buf["uv_data"] + buf["uv_elem"] * buf["uv_count"]:
+                return None
+            spans.append((o, end))
+            o = end
+    except (ValueError, IndexError, struct.error):
+        return None
+    if len(payload) - o != 6 or payload[o] != n_lods:
+        return None
+    return spans
+
+
+def _convert_levels(payload, needs, convert_level):
+    """
+    Run `convert_level` over every level of detail in one mesh payload.
+
+    Both directions share this. `convert_level(level, report)` takes one
+    level's bytes and returns them converted. Returns (new_payload, report);
+    report["bytes_removed"] is negative when the mesh grew.
+    """
+    after_skeleton, info = skm.parse_head(payload, 0, len(payload),
+                                          skm.NoNames(), verbose=False)
+    lod = skm.parse_lod_header(payload, after_skeleton)
+    n_lods, first = lod["n_lods"], lod["first_level"]
+    report = dict(n_lods=n_lods, n_sections=lod["n_sections"],
+                  n_bones=info["n_bones"])
+
+    if n_lods == 1:
+        spans = [(first, len(payload))]
+    else:
+        # A converted weapon tile carries the game's own weapon mesh, whose
+        # levels _level_spans cannot follow. Already in the target layout it
+        # needs nothing, so only refuse one that does.
+        if not needs(payload, lod["sections_at"], lod["n_sections"]):
+            return payload, report
+        spans = _level_spans(payload, first, n_lods)
+        if spans is None:
+            raise NotImplementedError(
+                f"this mod's model has {n_lods} levels of detail, stored in a "
+                "way this tool cannot convert -- please report this mod")
+
+    out = [payload[:first]]
+    for start, end in spans:
+        level = convert_level(payload[start:end], report)
+        if n_lods != 1:
+            # The recorded buffer size leads to the next level, so it has to
+            # follow the buffers. A single level's is left as it was: nothing
+            # comes after it, and the game loads it fine either way.
+            lod = skm.parse_level_header(level, 0)
+            _, sections_end = detect_dup_verts(level, lod["sections_at"],
+                                               lod["n_sections"])
+            size_at = _walk_vertex_buffers(level, sections_end)["size_at"]
+            level = (level[:size_at]
+                     + struct.pack("<I", len(level) - size_at - 4)
+                     + level[size_at + 4:])
+        out.append(level)
+    out.append(payload[spans[-1][1]:])
+
+    new_payload = b"".join(out)
+    report["bytes_removed"] = len(payload) - len(new_payload)
+    report["changed"] = report["bytes_removed"] != 0
+    return new_payload, report
+
+
 def convert_payload(payload):
     """
     Convert one skeletal mesh export payload from the old layout to the new one.
@@ -455,93 +546,75 @@ def convert_payload(payload):
     `payload` is just the object's bytes. Returns (new_payload, report) or
     (payload, report) unchanged if it's already in the new format.
     """
-    report = {}
+    return _convert_levels(payload, old_format, _convert_level)
 
-    after_skeleton, info = skm.parse_head(payload, 0, len(payload),
-                                          skm.NoNames(), verbose=False)
-    lod = skm.parse_lod_header(payload, after_skeleton)
 
-    report["n_lods"] = lod["n_lods"]
-    report["n_sections"] = lod["n_sections"]
-    report["n_bones"] = info["n_bones"]
-
-    if lod["n_lods"] != 1:
-        # Multi-level models exist in mods: a converted weapon tile
-        # carries the game's own weapon mesh, already in the new layout.
-        # Refuse only a multi-level model that actually NEEDS the fix.
-        if not old_format(payload, lod["sections_at"], lod["n_sections"]):
-            return payload, report
-        raise NotImplementedError(
-            f"this mod's model has {lod['n_lods']} levels of detail; this tool "
-            "only handles the single-level models that costume mods use -- "
-            "please report this mod")
-
+def _convert_level(level, report):
+    """One level of detail, from the old layout to the new one."""
+    lod = skm.parse_level_header(level, 0)
     has_dup, sections_end = detect_dup_verts(
-        payload, lod["sections_at"], lod["n_sections"])
+        level, lod["sections_at"], lod["n_sections"])
     report["had_duplicated_vertices"] = has_dup
-
-    removed = 0
 
     # --- CHANGE #1: strip the duplicated-vertex arrays from every section. ---
     if has_dup:
         out = bytearray()
         o = lod["sections_at"]
         for _ in range(lod["n_sections"]):
-            _, layout = parse_section_bounds(payload, o, True)
-            body = bytearray(payload[layout["start"]:layout["dup_start"]])
+            _, layout = parse_section_bounds(level, o, True)
+            body = bytearray(level[layout["start"]:layout["dup_start"]])
             # byte 1 of the section is the class strip flag; game meshes use 1.
             body[1] |= CLASS_STRIP_DUPLICATED_VERTICES
             out += body
-            out += payload[layout["dup_end"]:layout["end"]]      # bDisabled
-            removed += layout["dup_end"] - layout["dup_start"]
+            out += level[layout["dup_end"]:layout["end"]]        # bDisabled
             o = layout["end"]
         assert o == sections_end
-        payload = payload[:lod["sections_at"]] + bytes(out) + payload[sections_end:]
+        level = level[:lod["sections_at"]] + bytes(out) + level[sections_end:]
+        sections_end = lod["sections_at"] + len(out)
+
+    loc = _walk_vertex_buffers(level, sections_end)
+    if loc is None:
+        raise ValueError("could not locate the vertex buffers")
 
     # --- CHANGE #3: full-precision UVs (float32) -> half floats. -------------
     #
     # Done BEFORE the tangent conversion because it sits later in the buffer;
     # converting it first leaves the tangent buffer's offsets untouched.
-    loc = locate_tangent_buffer(payload)
     report["uv_elem"] = loc["uv_elem"]
     report["full_precision_uvs"] = loc["full_uv"]
     if loc["full_uv"] and loc["uv_elem"] == 8:
-        old = payload[loc["uv_data"]:loc["uv_data"] + loc["uv_elem"] * loc["uv_count"]]
+        old = level[loc["uv_data"]:loc["uv_data"] + loc["uv_elem"] * loc["uv_count"]]
         new = convert_uvs_full_to_half(old, loc["uv_count"])
-        payload = (payload[:loc["uv_elem_off"]]
-                   + struct.pack("<II", 4, loc["uv_count"])
-                   + new
-                   + payload[loc["uv_data"] + len(old):])
+        level = (level[:loc["uv_elem_off"]]
+                 + struct.pack("<II", 4, loc["uv_count"])
+                 + new
+                 + level[loc["uv_data"] + len(old):])
         # clear the flag so the engine reads the buffer the way we wrote it
-        payload = (payload[:loc["full_uv_off"]] + struct.pack("<I", 0)
-                   + payload[loc["full_uv_off"] + 4:])
-        removed += len(old) - len(new)
-        report["uvs_converted"] = loc["uv_count"]
+        level = (level[:loc["full_uv_off"]] + struct.pack("<I", 0)
+                 + level[loc["full_uv_off"] + 4:])
+        report["uvs_converted"] = (report.get("uvs_converted", 0)
+                                   + loc["uv_count"])
 
     # --- CHANGE #2: shrink the tangent buffer to 4 bytes per vertex. ---------
-    loc = locate_tangent_buffer(payload)
     report["tangent_elem"] = loc["elem"]
     report["high_precision_tangents"] = loc["high_tan"]
     if loc["elem"] in (8, 16):
-        old = payload[loc["data"]:loc["data"] + loc["elem"] * loc["count"]]
+        old = level[loc["data"]:loc["data"] + loc["elem"] * loc["count"]]
         if loc["elem"] == 16:
             new = convert_tangents_16_to_4(old)
         else:
             new = convert_tangents_8_to_4(old)
-        payload = (payload[:loc["elem_off"]]
-                   + struct.pack("<II", 4, loc["count"])
-                   + new
-                   + payload[loc["data"] + len(old):])
+        level = (level[:loc["elem_off"]]
+                 + struct.pack("<II", 4, loc["count"])
+                 + new
+                 + level[loc["data"] + len(old):])
         # clear the high-precision flag; the buffer is now the standard format
         if loc["high_tan"]:
-            payload = (payload[:loc["high_tan_off"]] + struct.pack("<I", 0)
-                       + payload[loc["high_tan_off"] + 4:])
-        removed += len(old) - len(new)
-        report["tangents_converted"] = loc["count"]
-
-    report["changed"] = removed > 0
-    report["bytes_removed"] = removed
-    return payload, report
+            level = (level[:loc["high_tan_off"]] + struct.pack("<I", 0)
+                     + level[loc["high_tan_off"] + 4:])
+        report["tangents_converted"] = (report.get("tangents_converted", 0)
+                                        + loc["count"])
+    return level
 
 
 def new_format(payload, sections_at, n_sections):
@@ -569,87 +642,43 @@ def unconvert_payload(payload):
     Returns (new_payload, report); report["bytes_removed"] is negative, since
     this direction grows the mesh.
     """
-    report = {}
+    return _convert_levels(payload, new_format, _unconvert_level)
 
-    after_skeleton, info = skm.parse_head(payload, 0, len(payload),
-                                          skm.NoNames(), verbose=False)
-    lod = skm.parse_lod_header(payload, after_skeleton)
 
-    report["n_lods"] = lod["n_lods"]
-    report["n_sections"] = lod["n_sections"]
-    report["n_bones"] = info["n_bones"]
-
-    if lod["n_lods"] != 1:
-        # Same rule as convert_payload: a multi-level model already in the
-        # target layout (a weapon tile's carried game mesh, unpatched) is a
-        # no-op, not a failure.
-        if not new_format(payload, lod["sections_at"], lod["n_sections"]):
-            return payload, report
-        raise NotImplementedError(
-            f"this mod's model has {lod['n_lods']} levels of detail; this tool "
-            "only handles the single-level models that costume mods use -- "
-            "please report this mod")
-
+def _unconvert_level(level, report):
+    """One level of detail, from the 1.005 layout back to the old one."""
+    lod = skm.parse_level_header(level, 0)
     has_dup, sections_end = detect_dup_verts(
-        payload, lod["sections_at"], lod["n_sections"])
-    added = 0
+        level, lod["sections_at"], lod["n_sections"])
 
     # --- tangents first: 4 -> 8 bytes per vertex. The buffer sits after the
     # sections, so growing it here leaves the section offsets untouched for
     # the dup-verts insertion below.
-    loc = _walk_vertex_buffers(payload, sections_end)
+    loc = _walk_vertex_buffers(level, sections_end)
     if loc is None:
         raise ValueError("could not locate the vertex buffers")
     report["tangent_elem"] = loc["elem"]
     if loc["elem"] == 4:
-        old = payload[loc["data"]:loc["data"] + 4 * loc["count"]]
+        old = level[loc["data"]:loc["data"] + 4 * loc["count"]]
         new = convert_tangents_4_to_8(old)
-        payload = (payload[:loc["elem_off"]]
-                   + struct.pack("<II", 8, loc["count"])
-                   + new
-                   + payload[loc["data"] + len(old):])
-        added += len(new) - len(old)
-        report["tangents_converted"] = loc["count"]
+        level = (level[:loc["elem_off"]]
+                 + struct.pack("<II", 8, loc["count"])
+                 + new
+                 + level[loc["data"] + len(old):])
+        report["tangents_converted"] = (report.get("tangents_converted", 0)
+                                        + loc["count"])
 
     # --- re-insert the duplicated-vertex arrays into every section. ---
     if not has_dup:
         out = bytearray()
         o = lod["sections_at"]
         for _ in range(lod["n_sections"]):
-            sec, layout = parse_section_bounds(payload, o, False)
-            body = bytearray(payload[layout["start"]:layout["dup_end"]])
+            sec, layout = parse_section_bounds(level, o, False)
+            body = bytearray(level[layout["start"]:layout["dup_end"]])
             body[1] &= ~CLASS_STRIP_DUPLICATED_VERTICES
             out += body
-            dup = synthesize_dup_arrays(sec["n_vertices"])
-            out += dup
-            added += len(dup)
-            out += payload[layout["dup_end"]:layout["end"]]      # bDisabled
+            out += synthesize_dup_arrays(sec["n_vertices"])
+            out += level[layout["dup_end"]:layout["end"]]        # bDisabled
             o = layout["end"]
-        payload = payload[:lod["sections_at"]] + bytes(out) + payload[o:]
-
-    report["changed"] = added > 0
-    report["bytes_removed"] = -added
-    return payload, report
-
-
-def locate_tangent_buffer(payload):
-    """
-    Walk LOD0 to the vertex buffer headers and report where everything sits.
-
-    Assumes the duplicated-vertex arrays are already gone (call after CHANGE #1).
-    Raises if the layout cannot be read, which callers treat as "leave this mesh
-    alone" rather than guessing at it.
-    """
-    after_skeleton, _ = skm.parse_head(payload, 0, len(payload),
-                                       skm.NoNames(), verbose=False)
-    lod = skm.parse_lod_header(payload, after_skeleton)
-
-    o = lod["sections_at"]
-    for _ in range(lod["n_sections"]):
-        _, layout = parse_section_bounds(payload, o, False)
-        o = layout["end"]
-
-    buffers = _walk_vertex_buffers(payload, o)
-    if buffers is None:
-        raise ValueError("could not locate the vertex buffers")
-    return buffers
+        level = level[:lod["sections_at"]] + bytes(out) + level[o:]
+    return level

@@ -541,10 +541,9 @@ games known to ship one.
 **`No character meshes -- unaffected by V1.005`**
 That mod has no character model, so V1.005 didn't break it. Nothing to do.
 
-**A mod reports multiple levels of detail and refuses**
-Multi-level models are only refused when they actually need fixing (ones
-already in the right format are left alone). Every costume mod tested so far
-is single-level, so this should be rare — please report the mod name.
+**A mod reports levels of detail stored in a way this tool cannot convert**
+Models with several levels of detail convert like any other. This one keeps them
+in a layout no mod tested so far has used — please report the mod name.
 
 **Patched, but the model still looks wrong (grey checkerboard skin)**
 Most likely not the mesh. Many costume mods keep their skin textures in a

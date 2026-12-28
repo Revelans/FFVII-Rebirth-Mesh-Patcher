@@ -187,9 +187,20 @@ def parse_lod_header(data, o):
     """
     is_cooked = struct.unpack_from("<I", data, o)[0]
     n_lods = struct.unpack_from("<I", data, o + 4)[0]
-    q = o + 8
-    strip_flags = (data[q], data[q + 1])
-    q += 10                 # strip flags + 8 bytes of inline/streamed flags
+    return dict(is_cooked=is_cooked, n_lods=n_lods, first_level=o + 8,
+                **parse_level_header(data, o + 8))
+
+
+def parse_level_header(data, o):
+    """
+    Parse one LOD's header, up to its render sections.
+
+    `inlined` says the level's buffers follow its sections in this same object;
+    the game's own models stream theirs from a separate file instead.
+    """
+    strip_flags = (data[o], data[o + 1])
+    cooked_out, inlined = struct.unpack_from("<II", data, o + 2)
+    q = o + 10
 
     n_required = struct.unpack_from("<I", data, q)[0]; q += 4
     required_bones = [struct.unpack_from("<H", data, q + 2 * i)[0]
@@ -198,7 +209,7 @@ def parse_lod_header(data, o):
 
     n_sections = struct.unpack_from("<I", data, q)[0]; q += 4
 
-    return dict(is_cooked=is_cooked, n_lods=n_lods, strip_flags=strip_flags,
+    return dict(strip_flags=strip_flags, inlined=bool(inlined and not cooked_out),
                 n_required_bones=n_required, required_bones_sample=required_bones,
                 n_sections=n_sections, sections_at=q)
 
