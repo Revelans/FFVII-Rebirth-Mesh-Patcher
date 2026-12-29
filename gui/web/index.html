@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta name="color-scheme" content="dark">
+<title>FFVII Rebirth Mesh Patcher</title>
+<link rel="icon" href="data:,">
+<link rel="preload" href="fonts/marcellus.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/app.css">
+{{ahead}}
+<script type="importmap" nonce="{{nonce}}">{"imports":{"three":"./vendor/three/three.module.min.js"}}</script>
+<script type="module" src="js/main.js"></script>
+</head>
+<body>
+<canvas id="stage" aria-label="The selected mod in 3D. Drag to turn it, scroll to zoom."></canvas>
+<div id="scrim"></div>
+<figure id="frame" hidden></figure>
+<main id="detail"></main>
+<nav id="views" aria-label="View"></nav>
+<aside id="panel" class="glass" aria-label="Your mods"></aside>
+<section id="sheet" class="glass" hidden></section>
+<section id="job" class="glass" role="status" hidden></section>
+<div id="toasts" role="alert"></div>
+<div id="drop" aria-hidden="true"><div class="ring"><i class="orb big"></i></div><h2>Drop it</h2><p>A mod's folder, or its .zip, .7z or .rar</p></div>
+<div id="cover"></div>
+</body>
+</html>

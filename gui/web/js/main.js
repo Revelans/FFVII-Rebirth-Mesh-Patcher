@@ -1,0 +1,349 @@
+// The window: a stage with one mod on it, and the panels around it.
+
+import { Stage } from './stage.js';
+import { NoStage } from './nostage.js';
+import { get, post, listen } from './api.js';
+import { Portraits } from './portraits.js';
+import { Panel } from './panel.js';
+import { Detail } from './detail.js';
+import { JobCard } from './job.js';
+import { Sheet, ask } from './sheet.js';
+import { settings, setup, found, openMod } from './settings.js';
+import { dresscode } from './dresscode.js';
+import { h, icon } from './dom.js';
+
+const $ = (id) => document.getElementById(id);
+
+class App {
+  constructor() {
+    this.mods = new Map();
+    this.state = null;
+    this.job = null;
+    this.at = null;             // the mod on the stage
+    this.which = 0;             // and which of its models
+    try { this.stage = new Stage($('stage')); } catch { this.stage = new NoStage(); }
+    this.portraits = new Portraits();
+    this.panel = new Panel(this, $('panel'));
+    this.detail = new Detail(this, $('detail'), $('views'), $('frame'));
+    this.card = new JobCard(this, $('job'));
+    this.sheet = new Sheet(this, $('sheet'));
+    addEventListener('resize', () => this.layout());
+    addEventListener('keydown', (e) => this.key(e));
+    this.dropping();
+  }
+
+  async start() {
+    await listen((e) => this.hear(e));
+    const state = await this.ask();
+    this.layout();
+    document.body.classList.add('awake');
+    if (!state.can_read) setup(this);
+    if (state.job) this.hear({ kind: 'job', job: state.job });
+    this.act('awake');
+    if (this.stage.none) this.toast('This computer cannot show 3D here, so there are no previews. Everything else works.', true);
+  }
+
+  // Everything there is to know. Afterwards the app tells what changes.
+  async ask() {
+    const state = await get('state');
+    this.setState(state);
+    await this.askMods();
+    return state;
+  }
+
+  // Get the list, and put it on show. One request at a time: an older answer
+  // must not arrive after a newer one.
+  askMods() {
+    this.stale = true;
+    this.asking ||= this.fetchMods().finally(() => { this.asking = null; });
+    return this.asking;
+  }
+
+  // Meanwhile the app goes on telling. What it says about a mod is newer than
+  // the answer, and after mods came or went the answer is asked for again.
+  async fetchMods() {
+    let mods;
+    while (this.stale) {
+      this.stale = false;
+      this.news = new Map();
+      ({ mods } = await get('mods'));
+    }
+    const { news } = this;
+    this.news = null;
+    const listed = new Set(mods.map((m) => m.id));
+    this.setMods([...mods.map((m) => news.get(m.id) || m),
+      ...[...news.values()].filter((m) => !listed.has(m.id))]);
+  }
+
+  setState(state) {
+    this.state = state;
+    this.count();
+    const calm = state.calm || matchMedia('(prefers-reduced-motion: reduce)').matches;
+    document.body.classList.toggle('calm', calm);
+    this.stage.calm = calm;
+    this.panel.hero();
+    if (this.at) this.detail.show();
+  }
+
+  setMods(mods) {
+    this.mods = new Map(mods.map((m) => [m.id, m]));
+    this.count();
+    this.panel.fill();
+    if (this.at && !this.mods.has(this.at)) this.select(null);
+    else this.detail.show();
+    this.greet();
+    if (!this.state.counts.checking) this.panel.drawRest();
+  }
+
+  // Counted from the list on show, so that the two always agree.
+  count() {
+    const c = { all: 0, checking: 0, needs_fix: 0, patched: 0, none: 0, error: 0 };
+    for (const m of this.mods.values()) {
+      if (m.source === 'drop' || m.source === 'made' || m.kind === 'framework') continue;
+      c.all += 1;
+      c[m.state] += 1;
+    }
+    this.state.counts = c;
+    this.panel.heroSoon();
+  }
+
+  get mod() { return this.mods.get(this.at); }
+
+  // The first thing on the stage: whatever needs attention, else a costume.
+  greet() {
+    if (this.at || !this.state.can_read) return;
+    const mods = this.panel.shown.map((i) => this.mods.get(i));
+    const first = mods.find((m) => m.models.length)
+      || (this.state.counts.checking ? null : mods[0]);
+    if (first) this.select(first.id);
+  }
+
+  select(id, which = 0) {
+    const mod = this.mods.get(id);
+    if (id && id === this.at && which === this.which) return;
+    if (this.sheet.about && this.sheet.about !== id) this.sheet.close();
+    if (this.job?.state !== 'running') this.card.hide();
+    const same = id === this.at;
+    this.at = mod ? id : null;
+    this.which = which;
+    this.panel.mark();
+    this.detail.show(!same);
+    this.present();
+  }
+
+  async present() {
+    const { mod } = this;
+    const model = mod?.models[this.which];
+    this.detail.trouble('');
+    this.detail.views();
+    if (!model || this.stage.none) {
+      this.stage.clear();
+      this.detail.poster();
+      return;
+    }
+    this.detail.poster(null);
+    const { id } = mod;
+    try {
+      const shown = await this.portraits.after(this.stage.show(id, model.pid));
+      if (shown && this.at === id) this.detail.arrived(shown);
+    } catch (e) {
+      if (this.at !== id) return;
+      this.stage.clear();
+      this.detail.trouble(e.message);
+    }
+  }
+
+  // --- what the app reports ------------------------------------------------
+
+  hear(e) {
+    if (e.kind === 'mod') this.news?.set(e.mod.id, e.mod);
+    if (e.kind === 'order') this.stale = true;
+    if (!this.state) return;                // still asking for everything
+    if (e.kind === 'mod') this.updateMod(e.mod);
+    else if (e.kind === 'settled') { this.panel.fill(); this.greet(); this.panel.drawRest(); }
+    else if (e.kind === 'list') this.askMods().catch(() => {});
+    else if (e.kind === 'order') this.reorder(e.ids);
+    else if (e.kind === 'state') this.setState(e.state);
+    else if (e.kind === 'job') this.hearJob(e.job);
+    else if (e.kind === 'installed') { this.panel.reset(); this.select(e.ids[0]); this.toast('That one is installed. Here it is.'); }
+    else if (e.kind === 'draft') dresscode(this, e);
+    else if (e.kind === 'closing') this.leaving();
+    else if (e.kind === 'trouble') this.toast(e.text, true);
+    else if (e.kind === 'back') {           // it was cut off, and may have missed things
+      this.ask().then((state) => state.job && this.hearJob(state.job)).catch(() => {});
+    }
+  }
+
+  updateMod(mod) {
+    const before = this.mods.get(mod.id);
+    this.mods.set(mod.id, mod);
+    this.count();
+    const won = before && before.state === 'needs_fix' && mod.state === 'patched';
+    this.panel.refreshTile(mod, won);
+    if (!this.at && mod.models.length) this.greet();
+    if (mod.id === this.at) {
+      this.detail.show();
+      if (before && before.models[this.which]?.pid !== mod.models[this.which]?.pid) this.present();
+      if (won) { this.stage.scan(false); this.stage.flash(); }
+    }
+  }
+
+  reorder(ids) {
+    const next = new Map();
+    for (const i of ids) if (this.mods.has(i)) next.set(i, this.mods.get(i));
+    this.mods = next;
+    this.panel.fill();
+    if (this.at && !next.has(this.at)) { this.at = null; this.greet(); }
+  }
+
+  hearJob(job) {
+    this.job = job;
+    const running = job.state === 'running';
+    this.portraits.pause(running);
+    this.panel.working(running ? job.now : '');
+    this.panel.hero();
+    this.stage.scan(running && job.now === this.at && !!this.at);
+    if (!running && job.kind === 'search' && job.state === 'done') found(this, job.results[0]);
+    if (!running) {
+      // The order stays until the list is looked at in another way: tiles
+      // jumping about just as they turn green would hide what happened.
+      if (!this.panel.drawChips()) this.panel.fill();
+      if (job.made.length && job.state === 'done') {
+        this.sheet.close();
+        this.panel.reset();
+        this.select(job.made[0]);
+        if (job.kind !== 'open') setTimeout(() => this.stage.flash(), 1500);
+      }
+    }
+    this.card.show(job);
+    if (running !== this.busy) { this.busy = running; this.detail.show(); }
+  }
+
+  // --- asking the app to do something ---------------------------------------
+
+  async act(name, args) {
+    try {
+      return await post(name, args);
+    } catch (e) {
+      this.toast(e.message, true);
+      return null;
+    }
+  }
+
+  async choose(what) {
+    const got = await this.act('choose', { what });
+    if (got?.state) this.setState(got.state);
+    return got;
+  }
+
+  toast(text, bad = false) {
+    const t = h('div', { class: `toast${bad ? ' bad' : ''}` }, bad && icon('warn'), h('span', {}, text));
+    $('toasts').append(t);
+    setTimeout(() => { t.classList.add('gone'); setTimeout(() => t.remove(), 350); }, bad ? 7000 : 3600);
+  }
+
+  async leaving() {
+    const yes = await ask({
+      title: 'Still working',
+      text: 'Closing now stops after the mod that is being written. Everything done so far stays.',
+      yes: 'Stop and close',
+      no: 'Keep going',
+      warm: true,
+    });
+    if (yes && await this.act('quit')) this.toast('Closing as soon as that is done.');
+  }
+
+  // --- the frame ------------------------------------------------------------
+
+  layout() {
+    const w = innerWidth, height = innerHeight;
+    const panel = $('panel').getBoundingClientRect(), left = panel.right;
+    const open = !$('sheet').hidden;
+    // offsetLeft: the sheet is still sliding into place.
+    const side = $('sheet'), right = open ? w - side.offsetLeft : 78;
+    this.stage.setPanes([panel, open && {
+      left: side.offsetLeft, top: side.offsetTop, right: side.offsetLeft + side.offsetWidth, bottom: side.offsetTop + side.offsetHeight }]);
+    const free = Math.max(200, w - left - right);
+    // The words sit low on the left, so the model stands to their right, more
+    // so in a small window -- unless a sheet is open, which hides them.
+    const aside = Math.min(0.5, 0.36 + Math.max(0, 640 - free) / 1000);
+    const x = open ? left : left + free * aside;
+    const frame = { x, y: height * 0.035, w: left + free - x, h: height * 0.90 };
+    this.stage.setFrame(frame);
+    // Progress stands where the buttons were, below the words, or in the
+    // middle while a sheet hides those.
+    const wide = Math.min(440, free - 24);
+    $('job').style.width = `${wide}px`;
+    $('job').style.left = `${open ? left + (free - wide) / 2 : $('detail').offsetLeft}px`;
+    this.lift();
+    Object.assign($('frame').style, {
+      left: `${x}px`, top: `${frame.y}px`, width: `${frame.w}px`, height: `${frame.h}px`,
+    });
+  }
+
+  // The words move up by whatever the card needs beyond the buttons' place.
+  lift() {
+    const card = $('job'), shown = !card.hidden;
+    const acts = $('detail').querySelector('.acts');
+    const need = shown ? card.offsetHeight + 18 - (acts?.offsetHeight ?? 0) : 0;
+    document.body.classList.toggle('with-job', shown);
+    $('detail').style.setProperty('--lift', `${Math.max(0, need)}px`);
+  }
+
+  key(e) {
+    if (e.key === 'F5' || (e.ctrlKey && e.key === 'r')) {
+      e.preventDefault();
+      this.act('refresh');
+      return;
+    }
+    if (e.ctrlKey && e.key === 'f') { e.preventDefault(); this.panel.search.focus(); return; }
+    if (e.key === 'Escape') {
+      if (this.sheet.isOpen) this.sheet.close();
+      else if (this.panel.search.value) this.panel.reset();
+      else document.activeElement?.blur();
+      return;
+    }
+    if (/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName) || this.sheet.isOpen) return;
+    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -this.panel.columns, ArrowDown: this.panel.columns }[e.key];
+    if (step) { e.preventDefault(); this.panel.walk(step); }
+    if (e.key === '[' || e.key === ']') this.turn(e.key === ']' ? 1 : -1);
+  }
+
+  turn(by) {
+    const n = this.mod?.models.length || 0;
+    if (n > 1) this.select(this.at, (this.which + by + n) % n);
+  }
+
+  // A page is not told where a dropped file is. The window around it is, so
+  // the files are passed on (see window.py).
+  dropping() {
+    let deep = 0;
+    const show = (on) => document.body.classList.toggle('dropping', on);
+    addEventListener('dragenter', (e) => {
+      if (!e.dataTransfer?.types.includes('Files')) return;
+      e.preventDefault(); deep += 1; show(true);
+    });
+    addEventListener('dragleave', () => { deep = Math.max(0, deep - 1); if (!deep) show(false); });
+    addEventListener('dragover', (e) => { e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'; });
+    addEventListener('drop', (e) => {
+      e.preventDefault(); deep = 0; show(false);
+      const { files } = e.dataTransfer, around = window.chrome?.webview;
+      if (!files.length) return;
+      if (around) around.postMessageWithAdditionalObjects('FilesDropped', files);
+      else this.toast('This only works in the app\u2019s own window.', true);
+    });
+  }
+
+  settings() { settings(this); }
+
+  openMod() {
+    if (this.state?.native) openMod(this);
+    else this.toast('Drop a mod on this window to open it.');
+  }
+}
+
+const app = window.app = new App();
+app.start().catch((e) => {
+  document.body.classList.add('awake');
+  app.toast(`The app could not start: ${e.message}`, true);
+});

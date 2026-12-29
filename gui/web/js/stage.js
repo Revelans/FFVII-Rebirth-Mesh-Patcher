@@ -1,0 +1,509 @@
+// The stage: one costume, lit like a product shot, filling the window behind
+// everything else.
+//
+// The page tells it which part of the window is free (setFrame) and the model
+// is centred there, so panels can come and go without covering it.
+
+import * as THREE from '../vendor/three/three.module.min.js';
+import { EffectComposer } from '../vendor/three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from '../vendor/three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from '../vendor/three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from '../vendor/three/addons/postprocessing/OutputPass.js';
+import { Stream, floor, motes, studio, lamps } from './backdrop.js';
+import { makeShared, highlight, prepare } from './materials.js';
+import { load } from './loader.js';
+import { stand } from './stance.js';
+
+const clamp = THREE.MathUtils.clamp;
+const smooth = (t) => t * t * (3 - 2 * t);
+const FOV = 24;
+
+export class Stage {
+  constructor(canvas) {
+    this.canvas = canvas;
+    const r = new THREE.WebGLRenderer({
+      canvas, antialias: false, powerPreference: 'high-performance', stencil: false,
+      // Drawn without a graphics card it would be one picture a second, and hold
+      // up the whole window. Better none, see nostage.js.
+      failIfMajorPerformanceCaveat: true,
+    });
+    this.renderer = r;
+    r.toneMapping = THREE.ACESFilmicToneMapping;
+    r.toneMappingExposure = 1.06;
+    r.shadowMap.enabled = true;
+    r.shadowMap.type = THREE.PCFShadowMap;
+    r.info.autoReset = false;
+
+    this.shared = makeShared();
+    this.scene = new THREE.Scene();
+    this.scene.environment = studio(r);
+    this.scene.environmentIntensity = 0.95;
+    this.camera = new THREE.PerspectiveCamera(FOV, 1, 0.05, 60);
+    this.key = lamps(this.scene);
+    this.stream = new Stream();
+    this.scene.background = this.stream.target.texture;
+
+    this.turn = new THREE.Group();          // what the user spins
+    this.mirror = new THREE.Group();        // the same model under the floor
+    this.mirror.scale.y = -1;
+    this.scene.add(this.turn);
+    this.floor = floor(this.shared);
+    this.shade = new THREE.Mesh(new THREE.PlaneGeometry(6, 6),
+      new THREE.ShadowMaterial({ opacity: 0.4, depthWrite: false }));
+    this.shade.rotation.x = -Math.PI / 2;
+    this.shade.position.y = 0.001;
+    this.shade.receiveShadow = true;
+    this.shade.renderOrder = 1.5;
+    this.motes = motes();
+    this.motes.renderOrder = 3;
+    this.scene.add(this.floor, this.shade, this.motes);
+
+    this.composer = new EffectComposer(r, new THREE.WebGLRenderTarget(4, 4, {
+      type: THREE.HalfFloatType, samples: 4,
+    }));
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.30, 0.66, 1.0);
+    this.composer.addPass(this.bloom);
+    const out = new OutputPass();
+    // A trace of noise, less than one step of brightness: without it the dark
+    // background shows its steps as rings.
+    out.material.fragmentShader = out.material.fragmentShader.replace(/}\s*$/, `
+      vec2 g = gl_FragCoord.xy;
+      float n = fract(52.9829189 * fract(dot(g, vec2(0.06711056, 0.00583715))));
+      gl_FragColor.rgb += (n - 0.5) / 170.0;
+    }`);
+    this.composer.addPass(out);
+
+    this.frame = { x: 0, y: 0, w: 1, h: 1 };
+    this.look = { yaw: 0, pitch: 0.05, zoom: 1, at: new THREE.Vector3(0, 0.95, 0) };
+    this.goal = { yaw: 0, pitch: 0.05, zoom: 1, at: new THREE.Vector3(0, 0.95, 0) };
+    this.spin = 0;                          // leftover speed after a flick
+    this.touched = 0;
+    this.stir = 0;
+    this.tweens = new Set();
+    this.arrivals = [];                     // pictures waiting for a free moment
+    this.kept = new Set();
+    this.quality = 3;
+    this.pacing = { times: [], time: 0, good: 0, wait: [4, 4, 4, 4], futile: 0, from: null };
+    this.model = null;
+    this.calm = false;
+    this.clock = new THREE.Clock();
+    this.time = 0;
+
+    // The graphics driver can drop everything -- an update, waking from sleep.
+    // Starting the page over brings it all back within a second.
+    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.asleep = true; });
+    canvas.addEventListener('webglcontextrestored', () => location.reload());
+
+    this.resize();
+    new ResizeObserver(() => this.resize()).observe(canvas);
+    this.controls();
+    this.tick = this.tick.bind(this);
+    requestAnimationFrame(this.tick);
+  }
+
+  // --- size and quality -----------------------------------------------------
+
+  resize() {
+    const w = Math.max(1, this.canvas.clientWidth), h = Math.max(1, this.canvas.clientHeight);
+    const most = [0.7, 0.85, 1, 2][this.quality];
+    const ratio = Math.min(window.devicePixelRatio || 1, most);
+    this.size = { w, h };
+    this.renderer.setPixelRatio(ratio);
+    this.renderer.setSize(w, h, false);
+    this.composer.setPixelRatio(ratio);
+    this.composer.setSize(w, h);
+    this.stream.resize(w, h);
+    this.motes.material.uniforms.uSize.value = h * ratio / 860;
+    this.camera.aspect = w / h;
+    this.place();
+  }
+
+  // Where the panels are, for the glass they are made of.
+  setPanes(boxes) {
+    boxes.forEach((b, i) => this.stream.pane(i, b, this.size.w, this.size.h));
+  }
+
+  setFrame(frame) {
+    this.frame = frame;
+    this.place();
+  }
+
+  // Centre the picture on the free part of the window.
+  place() {
+    const { w, h } = this.size, f = this.frame;
+    if (f.w <= 1) this.frame = { x: 0, y: 0, w, h };
+    const cx = this.frame.x + this.frame.w / 2, cy = this.frame.y + this.frame.h / 2;
+    this.camera.setViewOffset(w, h, w / 2 - cx, h / 2 - cy, w, h);
+    this.stream.uniforms.uFocus.value.set(cx / w, 1 - cy / h);
+  }
+
+  // A machine that cannot keep up gets a simpler picture rather than a slow one.
+  // The middle half of the last second or three decides, because loading holds up
+  // a few frames on any machine. When two steps down gain nothing, they are taken
+  // back: it is not the drawing that is slow then, but the screen (none takes more
+  // than 0.05 s). And once things have run well for a while, the better picture
+  // gets another chance.
+  pace(dt) {
+    const p = this.pacing, at = this.quality;
+    if (dt > 2) return;                     // the window was put away
+    p.times.push(dt);
+    p.time += dt;
+    const n = p.times.length;
+    if (n < 90 && (n < 12 || p.time < 3)) return;
+    const middle = p.times.sort((a, b) => a - b).slice(n >> 2, n - (n >> 2));
+    const took = middle.reduce((a, b) => a + b) / middle.length;
+    p.times = [];
+    p.time = 0;
+    p.good = took < 0.021 ? p.good + 1 : 0;
+    if (p.good) p.futile = 0;
+    if (p.from) {
+      const { from } = p;
+      if (took < from.took * 0.93) {
+        p.wait[from.at] *= 2;
+        p.from = null;
+      } else if (took < 0.07 && (at === 0 || from.at - at > 1)) {
+        p.from = null;
+        p.futile += 1;
+        this.grade(from.at);
+        return;
+      }
+    }
+    if (took > 0.027 && at > 0 && p.futile < 2) {
+      p.from ||= { at, took };
+      this.grade(at - 1);
+    } else if (at < 3 && p.good >= p.wait[at + 1]) {
+      this.grade(at + 1);
+    }
+  }
+
+  grade(quality) {
+    this.quality = quality;
+    this.pacing.good = 0;
+    this.mirror.visible = quality > 1;
+    this.bloom.enabled = quality > 0;
+    this.resize();
+  }
+
+  // --- animation helpers ----------------------------------------------------
+
+  tween(seconds, step, ease = smooth) {
+    if (this.calm) seconds = Math.min(seconds, 0.001);
+    return new Promise((done) => {
+      const t = { at: 0, seconds, step: (x) => step(ease(x)), done };
+      this.tweens.add(t);
+    });
+  }
+
+  runTweens(dt) {
+    for (const t of [...this.tweens]) {
+      t.at += dt;
+      const x = clamp(t.at / t.seconds, 0, 1);
+      t.step(x);
+      if (x >= 1) { this.tweens.delete(t); t.done(); }
+    }
+  }
+
+  // --- the model ------------------------------------------------------------
+
+  // Fetch first, then swap: the old model stays until the new one is ready.
+  async show(id, pid, { largest = 2048 } = {}) {
+    this.loading?.abort();
+    const loading = this.loading = new AbortController();
+    const { signal } = loading;
+    this.tween(0.5, (t) => { this.stir = Math.max(this.stir, t * 0.8); });
+    let model;
+    try {
+      model = await load(id, pid, {
+        largest,
+        shared: this.shared,
+        signal,
+        take: (t) => new Promise((done) => { this.arrivals.push([t, done, signal]); }),
+      });
+      await this.warm(model);
+    } catch (e) {
+      if (signal.aborted) return null;
+      this.settle();
+      throw e;
+    }
+    if (signal.aborted) { model.dispose(); return null; }
+    await this.leave(0.34);
+    if (signal.aborted) { model.dispose(); return null; }
+    this.enter(model);
+    return model;
+  }
+
+  // A costume is up to 60 large pictures. Given to the graphics card all at once
+  // they would hold up a frame for a third of a second, so it gets what fits in
+  // between two of them.
+  unpack() {
+    const until = performance.now() + 4;
+    while (this.arrivals.length && performance.now() < until) {
+      const [t, done, signal] = this.arrivals.shift();
+      if (!signal.aborted) this.renderer.initTexture(t);
+      done();
+    }
+  }
+
+  // Shaders are put together while the old model is still on show, and kept for
+  // the next one.
+  async warm(model) {
+    const ready = prepare(this.renderer, model, this.camera, this.scene, this.composer.readBuffer);
+    this.keepShaders();
+    await ready;
+  }
+
+  keepShaders() {
+    for (const p of this.renderer.info.programs) {
+      if (this.kept.has(p)) continue;
+      this.kept.add(p);
+      p.usedTimes += 1;
+    }
+  }
+
+  settle() { this.tween(1.6, (t) => { this.stir *= 1 - t * 0.2; }); }
+
+  async leave(seconds) {
+    const old = this.model;
+    if (!old) return;
+    this.point(-1);
+    this.model = null;
+    const from = this.shared.uReveal.value;
+    await this.tween(seconds, (t) => { this.shared.uReveal.value = from * (1 - t); });
+    this.mirror.clear();
+    old.dispose();
+  }
+
+  clear() {
+    this.loading?.abort();
+    this.settle();
+    return this.leave(0.4);
+  }
+
+  enter(model) {
+    this.model = model;
+    const { shared } = this;
+    const size = new THREE.Vector3().subVectors(model.high, model.low);
+    const g = stand(model).group;
+    shared.uLow.value = model.low.y;
+    shared.uHigh.value = model.high.y;
+    this.floor.material.uniforms.uSize.value = clamp(
+      Math.max(size.x, size.z) * 0.62, model.info.person ? 0.5 : 0.24, 0.72);
+    shared.uReveal.value = 0;
+    this.turn.add(g);
+    if (this.quality > 1 && !this.calm) {
+      const twin = g.clone();
+      twin.traverse((o) => {
+        if (!o.isMesh) return;
+        o.castShadow = o.receiveShadow = false;
+        if (o.renderOrder) o.renderOrder = 0.5;
+      });
+      this.mirror.add(twin);
+      this.turn.add(this.mirror);
+      model.twin = twin;
+    }
+    this.view('full', true);
+    this.look.yaw = this.goal.yaw = -0.5;
+    this.goal.yaw = 0;
+    this.touched = 0;
+    this.tween(1.25, (t) => { shared.uReveal.value = t; }, (x) => 1 - (1 - x) ** 1.7);
+    this.tween(2.2, (t) => { this.stir = Math.max(0, 1 - t); });
+  }
+
+  setPart(i, on) {
+    const { model } = this;
+    if (!model) return;
+    model.meshes[i].visible = on;
+    if (model.twin) model.twin.children[i].visible = on;
+  }
+
+  // Light up one part, for the list of parts next to it.
+  point(i) {
+    this.pointer?.removeFromParent();
+    this.pointer = null;
+    const mesh = this.model?.meshes[i];
+    if (!mesh) return;
+    this.pointing ||= highlight(this.shared);
+    this.pointer = new THREE.Mesh(mesh.geometry, this.pointing);
+    this.pointer.renderOrder = 4;
+    this.model.group.add(this.pointer);
+  }
+
+  // --- where the camera looks -----------------------------------------------
+
+  view(name, now = false) {
+    const m = this.model;
+    if (!m) return;
+    const goal = this.goal, marks = m.info.marks || {};
+    const lift = m.group.position;
+    const spot = (k) => new THREE.Vector3(...marks[k]).add(lift);
+    if (name === 'face' && marks.head) {
+      goal.at.copy(spot('head')).add(new THREE.Vector3(0, 0.035, 0));
+      goal.zoom = m.height / 0.46;
+      goal.pitch = 0.0;
+    } else if (name === 'upper' && marks.chest) {
+      goal.at.copy(spot('chest'));
+      goal.at.y -= 0.06;
+      goal.zoom = m.height / 0.92;
+      goal.pitch = 0.02;
+    } else {
+      goal.at.set(0, m.height * 0.5, 0);
+      goal.zoom = 1;
+      goal.pitch = 0.05;
+    }
+    this.viewName = name;
+    if (now) {
+      this.look.at.copy(goal.at);
+      this.look.zoom = goal.zoom * 0.9;
+      this.look.pitch = goal.pitch;
+    }
+  }
+
+  distance(zoom) {
+    const m = this.model;
+    const height = m ? m.height : 1.75, width = m ? m.width : 0.7;
+    const { h, w } = this.size, f = this.frame;
+    const half = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
+    const tall = height * 1.16 / 2 / half * (h / f.h);
+    const wide = width * 1.25 / 2 / half * (h / f.w);
+    return Math.max(tall, wide) / zoom;
+  }
+
+  controls() {
+    const c = this.canvas;
+    let held = null;
+    c.addEventListener('pointerdown', (e) => {
+      if (!this.model) return;
+      c.setPointerCapture(e.pointerId);
+      held = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey };
+      this.spin = 0;
+      this.touched = this.time;
+      c.classList.add('held');
+    });
+    c.addEventListener('pointermove', (e) => {
+      if (!held) return;
+      const dx = e.clientX - held.x, dy = e.clientY - held.y;
+      held.x = e.clientX; held.y = e.clientY;
+      if (held.pan) {
+        const k = this.metres();
+        this.goal.at.x -= dx * k;
+        this.goal.at.y += dy * k;
+        this.bound();
+      } else {
+        this.goal.yaw += dx * 0.0085;
+        this.spin = dx * 0.0085;
+        this.goal.pitch = clamp(this.goal.pitch + dy * 0.004, -0.28, 0.95);
+      }
+      this.touched = this.time;
+    });
+    const drop = () => { held = null; c.classList.remove('held'); };
+    c.addEventListener('pointerup', drop);
+    c.addEventListener('pointercancel', drop);
+    c.addEventListener('contextmenu', (e) => e.preventDefault());
+    c.addEventListener('dblclick', () => { this.goal.yaw = Math.round(this.goal.yaw / (Math.PI * 2)) * Math.PI * 2; this.view('full'); });
+    // Zoom towards the pointer, so the wheel alone gets you to any detail.
+    c.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      if (!this.model) return;
+      const before = this.goal.zoom;
+      const after = clamp(before * Math.exp(-e.deltaY * 0.0013), 0.8, Math.max(8, this.model.height / 0.2));
+      const k = this.metres();
+      const f = this.frame;
+      const dx = (e.clientX - (f.x + f.w / 2)) * k, dy = -(e.clientY - (f.y + f.h / 2)) * k;
+      const pull = after > before ? 1 - before / after : 0;
+      this.goal.at.x += dx * pull;
+      this.goal.at.y += dy * pull;
+      if (after < before) {                       // and back out to the middle
+        const home = clamp((before - after) / Math.max(before - 0.8, 0.01), 0, 1);
+        this.goal.at.x *= 1 - home;
+        this.goal.at.y += (this.model.height * 0.5 - this.goal.at.y) * home;
+      }
+      this.goal.zoom = after;
+      this.bound();
+      this.viewName = after < 1.05 ? 'full' : '';
+      this.touched = this.time;
+    }, { passive: false });
+  }
+
+  bound() {
+    const m = this.model;
+    this.goal.at.x = clamp(this.goal.at.x, -m.width / 2, m.width / 2);
+    this.goal.at.y = clamp(this.goal.at.y, 0, m.height);
+  }
+
+  // How many metres one pixel covers at the model.
+  metres() {
+    return 2 * this.distance(this.look.zoom)
+      * Math.tan(THREE.MathUtils.degToRad(FOV / 2)) / this.size.h;
+  }
+
+  aim(dt) {
+    const { look, goal } = this;
+    const ease = 1 - Math.exp(-dt * 7.5);
+    goal.yaw += this.spin * Math.min(1, dt * 60) * (this.canvas.classList.contains('held') ? 0 : 1);
+    this.spin *= Math.exp(-dt * 3.4);
+    look.yaw += (goal.yaw - look.yaw) * (1 - Math.exp(-dt * 9));
+    look.pitch += (goal.pitch - look.pitch) * ease;
+    look.zoom *= (goal.zoom / look.zoom) ** ease;
+    look.at.lerp(goal.at, ease);
+    // Left alone, the model turns a little from side to side.
+    const idle = this.touched ? smooth(clamp((this.time - this.touched - 6) / 4, 0, 1)) : 1;
+    this.sway = (this.sway || 0) + ((this.calm ? 0 : idle) - (this.sway || 0)) * Math.min(1, dt * 1.5);
+    this.turn.rotation.y = look.yaw + Math.sin(this.time * 0.30) * 0.30 * this.sway;
+    const d = this.distance(look.zoom);
+    const y = Math.sin(look.pitch) * d, flat = Math.cos(look.pitch) * d;
+    this.camera.position.set(look.at.x, Math.max(0.04, look.at.y + y), look.at.z + flat);
+    this.camera.lookAt(look.at);
+  }
+
+  // --- effects --------------------------------------------------------------
+
+  scan(on) {
+    if (on === !!this.scanning) return;
+    this.scanning = on;
+    const from = this.shared.uScanOn.value;
+    this.tween(0.5, (t) => { this.shared.uScanOn.value = from + ((on ? 1 : 0) - from) * t; });
+    if (on) this.scanFrom = this.time;
+  }
+
+  flash() {
+    this.floor.material.uniforms.uPulse.value = 0;
+    this.tween(1.5, (t) => {
+      this.shared.uFlash.value = (1 - t) ** 2 * Math.min(1, t * 14);
+      this.floor.material.uniforms.uPulse.value = t < 1 ? t : 0;
+      this.stir = Math.max(this.stir, (1 - t) * 0.9);
+    }, (x) => x);
+  }
+
+  // --- the loop -------------------------------------------------------------
+
+  tick() {
+    requestAnimationFrame(this.tick);
+    this.unpack();
+    const passed = this.clock.getDelta(), dt = Math.min(passed, 0.25);
+    // Behind a question or a drop the picture is blurred, and stands still.
+    if (document.hidden || this.asleep || document.body.matches('.dropping, .asking')) return;
+    this.time += dt;
+    this.pace(passed);
+    this.runTweens(dt);
+    this.render(dt);
+  }
+
+  render(dt = 0) {
+    const { shared, time } = this;
+    shared.uTime.value = time;
+    shared.uLife.value = this.calm ? 0 : 1;
+    if (shared.uScanOn.value > 0 && this.model) {
+      const t = (time - this.scanFrom) * 0.55;
+      const k = 0.5 - 0.5 * Math.cos(t * Math.PI * 2);
+      shared.uScan.value = this.model.low.y + (this.model.high.y - this.model.low.y) * k;
+    }
+    this.motes.material.uniforms.uTime.value = time;
+    this.motes.material.uniforms.uStir.value = this.stir;
+    this.aim(dt);
+    this.shade.material.opacity = 0.4 * shared.uReveal.value;
+    this.renderer.info.reset();
+    this.stream.render(this.renderer, this.calm ? 40 : time, this.stir);
+    this.composer.render(dt);
+  }
+}
