@@ -376,7 +376,7 @@ class Desk:
             for p in rest:
                 job.step(f"Opening {os.path.basename(p)}")
                 try:
-                    known = [e.id for e in self.library.entries.values()
+                    known = [e.id for e in list(self.library.entries.values())
                              if e.origin and patch._same_path(e.origin, p)]
                     self.library.remove(known)
                     got = 0
@@ -502,7 +502,7 @@ class Desk:
     def shut(self):
         """Leave nothing behind but what is worth keeping."""
         self.server.closing = True
-        self.library.save()
-        for s in self.sketches.values():
+        self.library.shut()
+        for s in list(self.sketches.values()):
             shutil.rmtree(s["home"], ignore_errors=True)
         patch._discard_unpacked()

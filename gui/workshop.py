@@ -210,7 +210,7 @@ def fix_copy(entry, job, lib):
         job.made = lib.add_drop(job.out, {entry.key: job.out}, job.out, True)
         return
 
-    mine = [e for e in lib.entries.values() if e.origin == entry.origin]
+    mine = [e for e in list(lib.entries.values()) if e.origin == entry.origin]
     titles = {e.key: e.title for e in mine}
     locks = [preview.lock_for(e.utoc) for e in mine]
     for lock in locks:                  # the copy may be moved, not copied

@@ -356,6 +356,7 @@ class Library:
         self.lock = threading.RLock()
         self.entries = {}               # id -> Entry, in display order
         self.busy = 0
+        self.closed = False
         saved = settings.read_json("library.json", {})
         self.kept = saved.get("mods", {}) if saved.get("facts") == FACTS else {}
         # Two, however many the processor could run: Python runs one at a time,
@@ -467,12 +468,14 @@ class Library:
     def check(self, entries):
         """Read these in the background and announce each as it is known."""
         with self.lock:
+            if self.closed:
+                return
             entries = [self.entries.get(e.id, e) for e in entries]
             self.busy += len(entries)
-        for e in entries:
-            self.pool.submit(self._check, e)
-        if not entries:
-            self.pool.submit(self._settled)
+            for e in entries:
+                self.pool.submit(self._check, e)
+            if not entries:
+                self.pool.submit(self._settled)
 
     def _check(self, e):
         try:
@@ -540,13 +543,23 @@ class Library:
             live = {f"{e.id}-{e.stamp}" for e in self.entries.values()
                     if not e.origin}
             self.kept = {k: v for k, v in self.kept.items() if k in live}
-            kept = dict(facts=FACTS, mods=self.kept)
+            # A copy, as other mods may well be read while it is written.
+            kept = dict(facts=FACTS,
+                        mods={k: dict(v) for k, v in self.kept.items()})
         try:
             settings.write_json("library.json", kept)
             pictures.tidy(live | {f"{e.id}-{e.stamp}"
                                   for e in self.entries.values()})
         except OSError:
             pass                        # a full disk costs speed, not mods
+
+    def shut(self):
+        """The app is closing. What has not been read by now can wait until next
+        time; Python would otherwise finish all of it first."""
+        with self.lock:
+            self.closed = True
+            self.pool.shutdown(wait=False, cancel_futures=True)
+        self.save()
 
     # -- telling ------------------------------------------------------------
 
