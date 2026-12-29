@@ -170,7 +170,7 @@ class Job:
         out = {k: getattr(self, k) for k in (
             "id", "kind", "title", "state", "total", "done", "now", "text",
             "results", "out", "made", "error")}
-        if self.state == "failed" or any(not r["ok"] for r in self.results):
+        if self.state != "running" or any(not r["ok"] for r in self.results):
             out["log"] = "\n".join(self.log[-200:])
         return out
 

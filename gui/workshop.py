@@ -1,10 +1,8 @@
 """
 workshop.py -- everything the window can do to a mod.
 
-Fixing an installed mod happens in place, with the original kept and put back
-by Undo. Everything else makes something new and leaves what it was made from
-alone: beside a dropped file, or for an installed mod in the app's own folder,
-because a second copy inside the game would be loaded alongside the first.
+In-place fixes keep an original for Undo. Copies go outside the game so that
+it does not load both versions.
 
 The work itself belongs to patch.py, convert.py and repoint.py. This decides
 which files to hand them and where the result goes.
@@ -32,7 +30,7 @@ from gui import library
 from gui import pictures
 from gui import preview
 from gui import settings
-from gui.jobs import plain
+from gui.jobs import Stopped, plain
 from gui.server import Problem
 
 TRIPLE = (".utoc", ".ucas", ".pak")
@@ -135,14 +133,14 @@ def deliver(made, home, job, lib, title=""):
 # Fix and undo
 # ---------------------------------------------------------------------------
 
-def _keep_backup_honest(entry):
+def _keep_backup_honest(entry, backup_dir):
     """
     An earlier version of this mod may have left a backup behind. patch_mod
     keeps a backup it finds, so without this the original about to be changed
     would not be kept at all, and Undo would bring back the older version.
     """
     base = os.path.splitext(os.path.basename(entry.utoc))[0]
-    home = os.path.join(patch.BACKUP_DIR, entry.key)
+    home = os.path.join(backup_dir, entry.key)
     kept = os.path.join(home, patch._mod_rel(entry.utoc), base)
     if not os.path.exists(kept + ".utoc"):
         return
@@ -161,17 +159,23 @@ def fix_installed(entries, job, lib):
     for n, e in enumerate(entries):
         title = e.title
         job.step(title, done=n, now=e.id)
-        before = library.stamp(e.utoc)
         try:
             with preview.lock_for(e.utoc):
-                _keep_backup_honest(e)
+                folder = library.folder_info(e)
+                if not folder["in_place"]:
+                    raise Problem("Make a copy instead. This source cannot be changed in place.")
+                backup = folder["backup_dir"]
+                before = library.stamp(e.utoc)
+                if before != e.stamp:
+                    raise Problem("The files changed. Refresh and try again.")
+                _keep_backup_honest(e, backup)
                 try:
-                    changed = patch.patch_mod(e.key, e.utoc)
+                    changed = patch.patch_mod(e.key, e.utoc, backup_dir=backup)
                 except Exception:
                     # Stopped half way through writing: put the original back
                     # rather than leave a mod the game cannot load.
                     if library.stamp(e.utoc) != before:
-                        patch.restore(e.key, e.utoc)
+                        patch.restore(e.key, e.utoc, backup)
                     raise
             lib.moved_on(e, before)
             job.result(title, True, "" if changed else "nothing to fix", e.id)
@@ -182,19 +186,87 @@ def fix_installed(entries, job, lib):
         job.step(done=n + 1)
 
 
-def undo(entry, job, lib):
-    root = entry.undo
-    if not root:
-        raise Problem("There is no backup of this mod.")
+def undo(entry, job, lib, index=0, total=1):
     title = entry.title
-    job.step(title, done=0, total=1, now=entry.id)
-    before = library.stamp(entry.utoc)
+    job.step(title, done=index, total=total, now=entry.id)
     with preview.lock_for(entry.utoc):
+        root = entry.undo
+        if not root or root != lib.backup_of(entry):
+            raise Problem("No matching original was found. Refresh the list and try again.")
+        before = library.stamp(entry.utoc)
+        if before != entry.stamp:
+            raise Problem("The files changed. Refresh and try again.")
         if not patch.restore(entry.key, entry.utoc, root):
             raise Problem("There is no backup of this mod.")
     lib.moved_on(entry, before)
     job.result(title, True, "", entry.id)
-    job.step(done=1)
+    job.step(done=index + 1)
+
+
+def copy_selected(entries, destination, job, lib):
+    """Stage each download separately. Publish only complete copies."""
+    if patch._under_game_mods(os.path.realpath(destination)):
+        raise Problem("Choose a folder outside the game's mods.")
+    groups = {}
+    for e in entries:
+        groups.setdefault(e.root or e.utoc, []).append(e)
+    job.total = len(entries)
+    wrapper = fresh(os.path.join(destination, patch.MODE["wrapper"]))
+
+    def skip(folder, names):
+        return [n for n in names if n.lower() in (
+            "_patch_backups", "_unpatch_backups", "backups", "unpatch_backups")
+            or os.path.islink(os.path.join(folder, n))
+            or os.path.realpath(os.path.join(folder, n)) == os.path.realpath(wrapper)
+            or drops.is_archive(os.path.join(folder, n))]
+
+    for group in groups.values():
+        e = group[0]
+        job.harmless = True
+        job.step(f"Copying {e.title}", now=e.id)
+        try:
+            plugin = analyse.find_uplugin(e.utoc)
+            root = (e.root if e.origin and os.path.isdir(e.root) else
+                    os.path.dirname(plugin) if plugin else None)
+            name = os.path.basename(e.origin or root or e.utoc)
+            if not os.path.isdir(e.origin or root or e.utoc):
+                name = os.path.splitext(name)[0]
+            if not name.strip(" ."):
+                raise Problem("Open a named mod folder or file.")
+            stage = os.path.join(job.temp(), name)
+            if root:
+                if patch._path_under(os.path.realpath(stage), os.path.realpath(root)):
+                    raise Problem("Open just the mod's folder.")
+                shutil.copytree(root, stage, ignore=skip)
+            else:
+                root, files = scope(e, lib)
+                for u in files:
+                    copy_mod(u, os.path.join(stage, os.path.relpath(os.path.dirname(u), root)))
+            for i, item in enumerate(group):
+                job.step(item.title, done=len(job.results) + i, now=item.id)
+                target = os.path.join(stage, os.path.relpath(item.utoc, root))
+                if not patch._path_under(target, stage) or not os.path.isfile(target):
+                    raise Problem("Could not locate this mod in the copy.")
+                if not patch.patch_mod(item.key, target, no_backup=True):
+                    raise Problem("The files changed. Refresh and try again.")
+            stage = patch._fix_loader_names(stage)
+            job.step("Saving the copy")
+            job.harmless = False
+            os.makedirs(wrapper, exist_ok=True)
+            out = fresh(os.path.join(wrapper, os.path.basename(stage)))
+            if patch._dresscode_stem(stage) and os.path.basename(out) != os.path.basename(stage):
+                out = os.path.join(out, os.path.basename(stage))
+            shutil.move(stage, out)
+            job.out = wrapper
+            job.made.extend(lib.add_drop(out, patch.find_mods([out]), out, True))
+            for item in group:
+                job.result(item.title, True, out, item.id)
+        except Stopped:
+            raise
+        except Exception as ex:
+            for item in group:
+                job.result(item.title, False, plain(ex), item.id)
+        job.step(done=len(job.results))
 
 
 def fix_copy(entry, job, lib):
@@ -274,6 +346,8 @@ def places(entry, lib):
     """What this mod replaces now and what it could replace instead."""
     if is_plugin(entry):
         # Conversion always lands on a character's standard costume.
+        if entry.facts["kind"] == "weapon":
+            return []
         who = {m["who"] for m in entry.facts["models"]}
         now = {(slots.COSTUME, f): []
                for _pc, f in moddata.PLAYER_TYPES.values()
@@ -301,13 +375,25 @@ def _wanted(picks):
     return out
 
 
-def _repoint(paks, choices, out, job):
-    """Write each of these paks aimed elsewhere, under `out`."""
+def _repoint(root, utocs, choices, out, job):
+    """Change the selected paks and keep every other file set with them."""
+    tocs = []
     written, code = set(), 0
-    for n, pak in enumerate(paks):
-        job.step(pak["stem"], done=n, total=len(paks))
-        pak["out_root"] = out
-        code = max(code, repoint.build(pak, choices, written))
+    for n, u in enumerate(utocs):
+        job.step(template.stem_of(u), done=n, total=len(utocs))
+        rel = os.path.relpath(os.path.dirname(u), root)
+        with preview.lock_for(u):
+            try:
+                for pak in repoint.gather(u, [], tocs, []):
+                    pak.update(rel=rel, out_root=out)
+                    code = max(code, repoint.build(pak, choices, written))
+            finally:
+                while tocs:
+                    tocs.pop().close()
+            # A multi-costume mod can include whole paks the user left alone.
+            dest = os.path.normpath(os.path.join(out, rel))
+            if not os.path.exists(os.path.join(dest, os.path.basename(u))):
+                copy_mod(u, dest)
     if code:
         raise RuntimeError(job.log[-1].strip() if job.log else
                            "the new version did not check out")
@@ -323,25 +409,7 @@ def move(entry, picks, job, options, lib):
             if entry.origin else entry.key)
     job.harmless = True
     out = os.path.join(job.temp(), name + repoint.SUFFIX)
-    tocs, paks, beside = [], [], []
-    try:
-        for u in utocs:
-            rel = os.path.relpath(os.path.dirname(u), root)
-            with preview.lock_for(u):
-                got = repoint.gather(u, [], tocs, [])
-            for pak in got:
-                pak["rel"] = rel
-                paks.append(pak)
-            if not got:
-                beside.append((u, rel))
-        _repoint(paks, choices, out, job)
-    finally:
-        for toc in tocs:
-            toc.close()
-    # What came with it and replaces no costume, textures say, is still needed.
-    for u, rel in beside:
-        with preview.lock_for(u):
-            copy_mod(u, os.path.normpath(os.path.join(out, rel)))
+    _repoint(root, utocs, choices, out, job)
     make_playable(out, job)
     deliver(out, home_for(entry, options), job, lib, entry.title)
 
@@ -369,23 +437,18 @@ def to_pak(entry, picks, job, options, lib):
                     raise RuntimeError(job.log[-1].strip())
         finally:
             toc.close()
-    made = os.path.join(tmp, os.listdir(tmp)[0])
-    # A mod whose folder was renamed does not match its own contents any more,
-    # and converts to a pak with nothing in it.
-    if not any(patch.mod_status(u)[1] for u in patch.find_mods([made]).values()):
+    # Weapon recolours can contain only materials. Check for game packages
+    # as well as meshes before treating the export as empty.
+    utocs = patch._find_pak_utocs(tmp)
+    if not _survey(utocs) and not any(patch.mod_status(u)[1] for u in utocs):
         raise Problem("Nothing came out of it, so nothing was saved. If this "
                       "mod's folder was ever renamed, download the mod again "
                       "and try that copy.")
+    made = os.path.join(tmp, os.listdir(tmp)[0])
     elsewhere = {k: t for k, t in choices.items() if t and t != [k[1]]}
     if elsewhere:
         moved = os.path.join(job.temp(), os.path.basename(made))
-        tocs = []
-        try:
-            paks = repoint.gather(made, [], tocs, [])
-            _repoint(paks, elsewhere, moved, job)
-        finally:
-            for toc in tocs:
-                toc.close()
+        _repoint(made, utocs, elsewhere, moved, job)
         made = moved
     make_playable(made, job)
     deliver(made, home_for(entry, options), job, lib, entry.title)
@@ -403,6 +466,8 @@ def draft(entry, job, lib):
     root, utocs = scope(entry, lib)
     name = (os.path.splitext(os.path.basename(entry.origin.rstrip("\\/")))[0]
             if entry.origin else library.tidy_name(entry.key))
+    if name in ("", ".", ".."):
+        name = "Mod"
     job.harmless = True
     top = job.temp()
     stage = os.path.join(top, name)
@@ -414,32 +479,60 @@ def draft(entry, job, lib):
     if entry.origin and os.path.isdir(root):
         _copy_extras(root, stage)
     job.step("Seeing what is in it")
-    if not os.path.exists(os.path.join(stage, template.TEMPLATE)):
+    fresh_template = not os.path.exists(os.path.join(stage, template.TEMPLATE))
+    if fresh_template:
         code = convert.loose_to_dresscode(stage, analyse.find_mods(stage), True)
         if code is None or code:
             said = [l.strip() for l in job.log if ": " in l]
             raise RuntimeError(said[-1].split(": ", 1)[1] if said else
                                "this mod cannot be turned into a Dresscode mod")
-    with open(os.path.join(stage, template.TEMPLATE), encoding="utf-8") as f:
-        data = json.load(f)
+    # Use the converter's classification even for an existing template. The
+    # optional parts list is a hint and is absent on round trips.
     mods = analyse.find_mods(stage)
     layout = template.loose_layout(stage, mods)
-    where = dict(layout[1]) if layout else {}
-    outfits = []
-    for o in data.get("outfits") or []:
-        at = where.get(o["folder"])
-        pid = _outfit_model(at) if at else None
-        outfits.append(dict(folder=o["folder"], name=o.get("name", ""),
-                            description=o.get("description", ""), pid=pid))
+    costumes = []
+    if not layout:
+        recolour = convert.recolour_layout(stage, mods)
+        if not recolour or recolour[2]:
+            raise Problem(recolour[2] if recolour else
+                          "Drop a folder containing the whole mod.")
+        layout, costumes, _ = recolour
+    _name, parts, extras, companions, grouped = layout
+    parts, extras = convert.recorded_parts(stage, parts, extras)
+    if companions:
+        _required, optional = convert.classify_companions(
+            [u for _, u in parts], companions)
+        extras = sorted(extras + optional)
+    meta, outfits = template.read_template(stage, parts)
+    variants, edited = convert.resolve_variants(meta, extras, outfits)
+    rt = convert.roundtrip.unpack_restore(meta["restore"])
+    restore = bool(rt and (rt.get("variants") or rt.get("optionals"))
+                   and not edited and not meta["stackable"]
+                   and (not convert.roundtrip.needs_sidecar(rt)
+                        or os.path.isfile(os.path.join(stage, convert.roundtrip.SIDECAR)))
+                   and convert.roundtrip.restore_matches(rt, meta, outfits, extras))
+    sources = {os.path.normcase(e.utoc): e.id for e in list(lib.entries.values())}
+    for o in outfits:
+        u = o.pop("utoc")
+        src = os.path.join(root, os.path.relpath(u, stage))
+        o.update(pid=_outfit_model(u), source=sources.get(os.path.normcase(src)),
+                 picture=bool(o.pop("preview")), pak=template.stem_of(u))
+    images = {f"pak:{i}": os.path.relpath(u, stage) for i, u in enumerate(extras)}
+    form = dict(name=meta["name"], author=meta["author"],
+                description=meta["description"], icon=bool(meta["icon"]),
+                category=meta["category"], version=meta["version"],
+                stackable=meta["stackable"], outfits=outfits,
+                split=len(outfits) > 1 and not grouped, new=fresh_template,
+                costumes=[dict(folder=f, name=slots.costume_name(f)) for f in costumes],
+                variants=[dict(name=n, parts=[template.stem_of(u) for u in us],
+                               outfit=only, description=d) for n, us, only, d in variants],
+                parts=[template.stem_of(u) for u in extras],
+                weapons=[template.stem_of(u) for u in extras if template.is_weapon_pak(u)],
+                picture_keys=list(images),
+                pictured=[template.stem_of(u) for u in extras if template.pak_image(u)])
     job.temps.remove(top)               # it outlives this job
-    return dict(stage=stage, home=top, entry=entry.id,
-                costume=data.get("costume"), restore="restore" in data,
-                form=dict(name=data["name"], author=data.get("author", ""),
-                          description=data.get("description", ""),
-                          stackable=bool(data.get("stackable")),
-                          outfits=outfits,
-                          variants=data.get("variants") or [],
-                          parts=data.get("parts_you_can_combine") or []))
+    return dict(stage=stage, home=top, entry=entry.id, form=form,
+                costume=meta.get("costume"), restore=restore, images=images)
 
 
 def _copy_extras(root, stage):
@@ -464,10 +557,36 @@ def _outfit_model(utoc):
 
 def publish(entry, sketch, form, pictures, job, options, lib):
     """Second half: write the answers down and build."""
-    stage = sketch["stage"]
+    job.harmless = True
+    tmp = job.temp()
+    stage = os.path.join(tmp, os.path.basename(sketch["stage"]))
+    job.step("Preparing the menu")
+    shutil.copytree(sketch["stage"], stage)
+    if form.get("restore"):
+        if not sketch["restore"]:
+            raise Problem("This mod has no complete conversion record.")
+    else:
+        _edit_menu(stage, sketch, form, pictures)
+    job.step("Building the mod")
+    code = convert.loose_to_dresscode(stage, analyse.find_mods(stage), True,
+                                      separate=form.get("split"))
+    made = [d for d in os.listdir(tmp) if d.endswith("(Dresscode)")
+            and d != os.path.basename(stage)]
+    if code != 0 or not made:
+        said = [l.strip() for l in job.log if l.strip()]
+        raise RuntimeError(said[-1] if said else "the mod did not build")
+    made = os.path.join(tmp, made[0])
+    make_playable(made, job)
+    deliver(made, home_for(entry, options), job, lib)
+    shutil.rmtree(sketch["home"], ignore_errors=True)
+
+
+def _edit_menu(stage, sketch, form, pictures):
     path = os.path.join(stage, template.TEMPLATE)
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
+    data.pop("restore", None)
+    source = sketch["form"]
 
     def text(value, most=2000):
         return str(value or "").strip()[:most]
@@ -475,43 +594,54 @@ def publish(entry, sketch, form, pictures, job, options, lib):
     data["name"] = text(form.get("name"), 120)
     if not data["name"]:
         raise Problem("Give the mod a name first.")
-    data["author"] = text(form.get("author"), 120)
-    data["description"] = text(form.get("description"))
-    data["stackable"] = bool(form.get("stackable"))
+    for key in ("author", "category", "version", "description"):
+        data[key] = text(form.get(key, source[key]), 2000 if key == "description" else 120)
+    if source["costumes"]:
+        costume = form.get("costume") or sketch["costume"]
+        if costume not in {c["folder"] for c in source["costumes"]}:
+            raise Problem("Choose the outfit these colours were made for.")
+        data["costume"] = costume
+    data["stackable"] = bool(form.get("stackable") and source["outfits"])
     given = {o.get("folder"): o for o in form.get("outfits") or []}
     for o in data.get("outfits") or []:
-        mine = given.get(o["folder"], {})
+        key = o["folder"]
+        mine = given.get(key, {})
         o["name"] = text(mine.get("name"), 120) or o.get("name", "")
-        o["description"] = text(mine.get("description"))
-        if o["folder"] in pictures:
-            folder = os.path.normpath(os.path.join(stage, o["folder"]))
-            _picture(folder, "preview", pictures[o["folder"]])
+        o["description"] = text(mine.get("description", o.get("description")))
+        if key in pictures:
+            _picture(os.path.join(stage, key), "preview", pictures[key])
     if "icon" in pictures:
         _picture(stage, "icon", pictures["icon"])
-    known = set(data.get("parts_you_can_combine") or [])
-    known |= {p for v in data.get("variants") or [] for p in v["parts"]}
-    data["variants"] = [
-        dict(name=text(v.get("name"), 120), parts=[
-            p for p in v.get("parts") or [] if p in known])
-        for v in form.get("variants") or []
-        if text(v.get("name")) and any(p in known for p in v.get("parts") or [])]
+    for key, rel in sketch["images"].items():
+        if key in pictures:
+            _picture(os.path.dirname(os.path.join(stage, rel)), template.stem_of(rel),
+                     pictures[key])
+
+    known = set(source["parts"])
+    outfits = {o["folder"] for o in source["outfits"]}
+    data["variants"] = []
+    if not data["stackable"]:
+        for v in form.get("variants", source["variants"]):
+            parts = list(dict.fromkeys(v.get("parts") or []))
+            name = text(v.get("name"), 120)
+            if not name or not parts or not set(parts) <= known:
+                raise Problem("Each variant needs a name and at least one available pak.")
+            only = v.get("outfit") or []
+            if not isinstance(only, list) or not set(only) <= outfits:
+                raise Problem("Choose existing outfits for this variant.")
+            variant = dict(name=name, parts=parts, description=text(v.get("description")))
+            if only:
+                variant["outfit"] = only
+            data["variants"].append(variant)
+    if not outfits and not data["variants"]:
+        raise Problem("Keep at least one weapon variant.")
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
-
-    job.step("Building the mod")
-    code = convert.loose_to_dresscode(stage, analyse.find_mods(stage), True)
-    made = [d for d in os.listdir(sketch["home"]) if d.endswith("(Dresscode)")]
-    if code or not made:
-        said = [l.strip() for l in job.log if l.strip()]
-        raise RuntimeError(said[-1] if said else "the mod did not build")
-    made = os.path.join(sketch["home"], made[0])
-    make_playable(made, job)
-    deliver(made, home_for(entry, options), job, lib)
-    shutil.rmtree(sketch["home"], ignore_errors=True)
 
 
 def _picture(folder, name, data):
     """The one picture of that name: another format beside it would win."""
+    os.makedirs(folder, exist_ok=True)
     for f in template.images_in(folder):
         if os.path.splitext(f)[0].lower() == name:
             os.remove(os.path.join(folder, f))
@@ -545,10 +675,17 @@ def without(entry, off, job, options, lib):
     toc = iostore.Toc(utoc)
     new = {}
     try:
+        seen = set()
         for m in meshparts.read_container(toc):
-            parts = off.get("%016x" % toc.package_id(m["chunk"]))
-            if parts is None or m["error"]:
+            pid = "%016x" % toc.package_id(m["chunk"])
+            parts = off.get(pid)
+            if parts is None:
                 continue
+            if pid in seen or m["error"]:
+                raise Problem("This model cannot be edited separately.")
+            seen.add(pid)
+            if any(i < 0 or i >= len(m["parts"]) for i in parts):
+                raise Problem("The parts changed. Reopen the editor.")
             if m["further"] is None:
                 raise Problem("This model is stored in a way that would bring "
                               "the parts back in the distance, so they cannot "
@@ -560,6 +697,8 @@ def without(entry, off, job, options, lib):
                 data, meshparts.wanted(m, set(parts)))
             if changed:
                 new[m["chunk"]] = edited
+        if seen != set(off):
+            raise Problem("The models changed. Reopen the editor.")
         if not new:
             raise Problem("Nothing to change: the mod is like that already.")
         folder, base = os.path.split(os.path.splitext(utoc)[0])

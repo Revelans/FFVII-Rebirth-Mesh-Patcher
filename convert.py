@@ -754,7 +754,7 @@ def recorded_parts(source, parts, extras):
     return promoted, [u for _rel, u in rest]
 
 
-def loose_to_dresscode(source, mods, assume_yes=False):
+def loose_to_dresscode(source, mods, assume_yes=False, *, separate=None):
     """
     The template flow for a dropped pak mod. Returns an exit code, or
     None when `source` is not a pak mod root this direction understands.
@@ -888,7 +888,8 @@ def loose_to_dresscode(source, mods, assume_yes=False):
     # Variants are declared to belong together, so they stay one mod with a
     # tile each -- and add-on paks alongside them are offered on every
     # variant, which is the one case where naming the toggle is unambiguous.
-    split = not exact and len(outfits) > 1 and not variant_folders
+    split = not exact and len(outfits) > 1 and (
+        not variant_folders if separate is None else separate)
     # A weapon mod's rows ARE its variants -- nothing about it is per-outfit,
     # so the lines below count weapons instead. One entry is not one tile:
     # a pak covering a character's whole set becomes a tile per weapon.

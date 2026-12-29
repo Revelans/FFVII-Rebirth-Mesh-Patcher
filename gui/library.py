@@ -8,8 +8,8 @@ characters, a list of models to look at -- and remembers it. Reading a big
 library takes seconds, so answers are kept between starts and only a mod whose
 files changed is read again.
 
-A dropped file joins the same list under its own heading. It is unpacked to a
-temporary folder to be looked at and is never changed.
+A drop joins the same list. The user can edit unpacked files in place.
+Archives open in a temporary folder and can only be copied.
 """
 
 import concurrent.futures
@@ -344,6 +344,28 @@ def _same_mod(kept, now):
         b.close()
 
 
+def folder_info(e):
+    """The backup location for an in-place patch, or none for a copy-only source."""
+    if not e.origin:
+        return dict(in_place=True, backup_dir=patch.BACKUP_DIR)
+    copy_only = dict(in_place=False, backup_dir="")
+    if not patch._same_path(e.root, e.origin) or drops.is_archive(e.origin):
+        return copy_only
+    path = os.path.realpath(e.utoc)
+    if config.GAME_DIR and patch._path_under(path, os.path.realpath(config.GAME_DIR)):
+        return copy_only
+    if any(part.lower() in ("_patch_backups", "_unpatch_backups", "backups",
+                            "unpatch_backups") for part in path.split(os.sep)):
+        return copy_only
+    if not patch._path_under(path, os.path.realpath(e.origin)):
+        return copy_only
+    backup = patch._backup_root([e.origin])
+    home = os.path.join(backup, e.key, patch._mod_rel(path))
+    if not patch._path_under(os.path.realpath(home), os.path.realpath(os.path.dirname(backup))):
+        return copy_only
+    return dict(in_place=True, backup_dir=backup)
+
+
 class Library:
     """
     The list. Whoever changes it tells the page before letting go of the lock,
@@ -409,8 +431,12 @@ class Library:
             old = self.entries
             self.entries = {}
             fresh = [Entry(k, u) for k, u in found.items()]
-            for e in fresh + [e for e in old.values() if e.origin]:
+            for e in fresh:
                 self.entries[e.id] = e
+            for e in old.values():
+                if e.origin and e.id not in self.entries:
+                    e.state, e.undo = "checking", None
+                    self.entries[e.id] = e
             self.send("list")
             # Still under the lock: whenever nothing is left to read, what is
             # known about mods that are not in the list is thrown away, and
@@ -565,14 +591,19 @@ class Library:
 
     def backup_of(self, e):
         """The backup folder holding this mod's untouched original, or None."""
+        roots = [patch.BACKUP_DIR] + list(self.options["old_backups"])
         if e.origin:
-            return None
+            folder = folder_info(e)
+            if not folder["in_place"]:
+                return None
+            roots = [folder["backup_dir"]]
         base = os.path.splitext(os.path.basename(e.utoc))[0] + ".utoc"
-        for root in [patch.BACKUP_DIR] + list(self.options["old_backups"]):
+        for root in roots:
             home = os.path.join(root, e.key)
             for d in (os.path.join(home, patch._mod_rel(e.utoc)), home):
                 kept = os.path.join(d, base)
-                if os.path.isfile(kept) and _same_mod(kept, e.utoc):
+                if (os.path.isfile(kept) and os.path.isfile(kept[:-5] + ".ucas")
+                        and _same_mod(kept, e.utoc)):
                     return root
         return None
 
@@ -591,6 +622,11 @@ class Library:
                     else patch.mod_source(e.utoc)),
             format="dresscode" if e.plugin else "pak",
             origin=os.path.basename(e.origin) if e.origin else "",
+            origin_path=e.origin or "", file=e.utoc, undo_dir=e.undo or "",
+            relative=(os.path.relpath(e.utoc, e.root) if e.root and os.path.isdir(e.root)
+                      else os.path.basename(e.utoc) if e.origin else e.utoc),
+            copy_dir=patch._wrapper_dir(e.origin) if e.origin else "",
+            **folder_info(e),
             state=e.state, count=e.count, detail=e.detail, missing=e.missing,
             size=e.size, when=e.when, stamp=e.stamp,
             portrait=os.path.exists(pictures.portrait_path(name)),

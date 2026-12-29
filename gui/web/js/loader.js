@@ -187,6 +187,8 @@ export class Model {
 export async function load(id, pid, { largest = 2048, shared, signal, take } = {}) {
   const info = await block('model', { id, pid }, signal);
   const model = new Model(info, shared);
+  model.id = id;
+  model.pid = pid;
   try {
     return await model.dress(id, largest, signal, take);
   } catch (e) {

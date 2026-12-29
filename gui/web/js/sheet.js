@@ -8,7 +8,9 @@ export class Sheet {
   get isOpen() { return !this.el.hidden; }
 
   open({ title, text, body = [], foot = null, about = null, closed = null, fixed = false }) {
+    if (!this.isOpen) this.trigger = document.activeElement;
     this.close(true);
+    if (this.app.job?.state !== 'running') this.app.card.hide();
     this.about = about;
     this.closed = closed;
     this.fixed = fixed;
@@ -19,6 +21,9 @@ export class Sheet {
         !fixed && h('button', { class: 'round', 'aria-label': 'Close', onclick: () => this.close() }, icon('close'))),
       this.body, this.foot);
     this.el.hidden = false;
+    this.el.setAttribute('aria-label', title);
+    this.el.tabIndex = -1;
+    this.el.focus({ preventScroll: true });
     this.el.style.animation = 'none';
     void this.el.offsetWidth;
     this.el.style.animation = '';
@@ -34,7 +39,10 @@ export class Sheet {
     const { closed } = this;
     this.closed = this.about = null;
     closed?.();
-    if (!quietly) this.app.layout();
+    if (!quietly) {
+      this.app.layout();
+      this.trigger?.focus({ preventScroll: true });
+    }
   }
 }
 

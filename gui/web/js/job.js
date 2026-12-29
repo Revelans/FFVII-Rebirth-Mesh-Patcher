@@ -2,11 +2,6 @@
 
 import { h, icon, plural, swap } from './dom.js';
 
-const WHERE = {
-  dresscode: (n) => [`Copy the ${n > 1 ? 'folders' : 'folder'} inside it into the game\u2019s End\\Mods folder.`, 'mods'],
-  pak: (n) => [`Copy ${n > 1 ? 'what is in it' : 'its three files'} into the game\u2019s Paks\\~mods folder.`, 'paks'],
-};
-
 export class JobCard {
   constructor(app, el) { Object.assign(this, { app, el }); }
 
@@ -20,13 +15,12 @@ export class JobCard {
   show(job) {
     clearTimeout(this.timer);
     if (job.state === 'running') {
-      // The card at the top of the panel follows a whole library being fixed.
-      if (job.kind === 'fix' && job.total > 1) this.hide(); else this.running(job);
+      this.running(job);
       return;
     }
     this.live = null;
     if (job.state === 'stopped' && job.kind === 'search') { this.hide(); return; }
-    if (job.state === 'stopped') { this.finish('Stopped', job.results.length ? `${plural(job.results.filter((r) => r.ok).length, 'mod')} done before that.` : 'Nothing was changed.', job); return; }
+    if (job.state === 'stopped') { this.finish('Stopped', job.results.length ? `${plural(job.results.filter((r) => r.ok).length, 'mod')} done before that.` : 'Work stopped before completion.', job); return; }
     if (job.state === 'failed') { this.finish(job.kind === 'open' ? 'Could not open it' : 'That did not work', job.error, job, true); return; }
     this.done(job);
   }
@@ -52,49 +46,53 @@ export class JobCard {
 
   done(job) {
     const bad = job.results.filter((r) => !r.ok), good = job.results.filter((r) => r.ok);
-    const old = this.app.state.old_game;
+    const old = job.old_game;
     if (job.kind === 'search') { this.hide(); return; }
     if (job.kind === 'open' || job.kind === 'draft') {
       if (bad.length) this.finish('Some of it did not open', '', job, true); else this.hide();
       return;
     }
-    if (job.kind === 'fix') {
-      if (!good.length) { this.finish('That did not work', bad.length === 1 ? bad[0].note : '', job, true); return; }
-      const what = good.length === 1 ? good[0].title : plural(good.length, 'mod');
-      this.finish(`${what} ${old ? 'converted' : 'fixed'}`, bad.length ? `${plural(bad.length, 'mod')} could not be done.` : 'Start the game and enjoy.', job, !!bad.length);
+    if (['fix', 'undo', 'copies'].includes(job.kind)) {
+      const action = job.kind === 'undo' ? 'restored' : old ? 'unpatched' : 'patched';
+      const title = `${plural(good.length, 'mod')} ${action}${bad.length ? ` · ${bad.length} failed` : ''}`;
+      const note = job.kind === 'copies' ? 'Install only the options you want. Check each copy’s status before playing.'
+        : job.kind === 'undo' ? 'Check compatibility before playing.' : 'Use Restore to put the originals back.';
+      this.finish(title, good.length ? note : '', job, bad.length > 0);
       return;
     }
-    if (job.kind === 'undo') { this.finish('The original is back', good[0]?.title || '', job); return; }
-    const made = this.app.mods.get(job.made[0]);
-    const [text, folder] = WHERE[made?.format === 'dresscode' ? 'dresscode' : 'pak'](job.made.length);
-    const title = { copy: old ? 'Your 1.004 copy is ready' : 'Your fixed copy is ready', convert: 'Your new mod is ready' }[job.kind] || 'Your new version is ready';
-    // A download with options in it is installed by picking one, as ever.
-    const how = job.kind !== 'copy' ? `${text} Take the old version out of the game, or both are loaded.`
-      : job.made.length > 1 ? 'Install it the way you would the original.' : text;
-    this.finish(title, how, job, bad.length > 0, folder);
+    const mods = job.made.map((id) => this.app.mods.get(id)).filter(Boolean);
+    const plugin = mods.some((m) => m.format === 'dresscode');
+    const mixed = plugin && mods.some((m) => m.format === 'pak');
+    const folder = plugin ? 'mods' : 'paks';
+    const where = mixed ? 'Place plugin folders in End\\Mods and the separate add-on paks in Paks\\~mods.' : plugin ? 'Place the plugin folders in End\\Mods. Dresscode is required.'
+      : 'Place the chosen .pak, .ucas and .utoc files together in Paks\\~mods.';
+    this.finish('Copy saved', `${where} Remove conflicting versions first.`, job, bad.length > 0, folder);
   }
 
   finish(title, text, job, bad = false, folder = '') {
     clearTimeout(this.late);
     const { app } = this;
-    const errors = job.results.filter((r) => !r.ok);
+
     const buttons = [
-      job.out && h('button', { class: 'main', onclick: () => app.act('open', { what: 'result' }) }, icon('folder'), 'Show it'),
-      job.out && folder && app.state.has_game && h('button', { class: 'soft', onclick: () => app.act('open', { what: folder }) }, 'Open the game\u2019s folder'),
+      job.out && h('button', { class: 'main', onclick: () => app.act('open', { what: 'result' }) }, icon('folder'), 'Open output'),
+      job.out && folder && app.state.has_game && h('button', { class: 'soft', onclick: () => app.act('open', { what: folder }) }, folder === 'mods' ? 'Open Mods' : 'Open ~mods'),
       bad && job.log && h('button', { class: 'soft', onclick: () => this.copy(job) }, icon('copy'), 'Copy details'),
     ].filter(Boolean);
     swap(this.el,
       h('div', { class: 'head' }, h('div', { class: `seal${bad ? ' bad' : ''}` }, icon(bad ? 'warn' : 'check')),
         h('div', {}, h('b', {}, title), text && h('div', { class: 'say wrap' }, text)),
         h('button', { class: 'round', 'aria-label': 'Close', onclick: () => this.hide() }, icon('close'))),
-      errors.length > (job.results.length === 1 ? 1 : 0) && h('ul', {}, errors.map((r) => h('li', {}, h('b', {}, r.title), ' ', h('span', {}, r.note)))),
+      job.out && h('div', { class: 'output' }, job.out),
+      (bad || job.results.length > 1) && job.results.length > 0 && h('ul', {}, job.results.map((r) =>
+        h('li', {}, h('b', {}, r.ok ? '✓ ' : '× ', r.title), h('span', {}, r.note)))),
+      job.log && h('details', { ontoggle: () => app.lift() }, h('summary', {}, 'View log'), h('pre', {}, job.log)),
       buttons.length > 0 && h('div', { class: 'acts' }, buttons));
     this.el.hidden = false;
     this.el.style.animation = 'none';
     void this.el.offsetWidth;
     this.el.style.animation = '';
     app.lift();
-    if (!bad && !job.out) this.timer = setTimeout(() => this.hide(), 5200);
+    if (!bad && !job.out) this.timer = setTimeout(() => { if (!this.el.querySelector('details[open]')) this.hide(); }, 5200);
   }
 
   async copy(job) {

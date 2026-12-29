@@ -2,6 +2,7 @@
 
 import { address, upload } from './api.js';
 import { h, icon, plural, swap } from './dom.js';
+import { review, target, verb } from './batch.js';
 import { TILE } from './portraits.js';
 
 const ORDER = { needs_fix: 0, error: 1 };
@@ -27,15 +28,14 @@ export class Panel {
     el.append(
       h('header', {},
         h('div', { class: 'brand' }, h('b', {}, 'Mesh Patcher'), h('span', {}, 'FFVII Rebirth')),
-        h('button', { class: 'round', title: 'Open a mod', 'aria-label': 'Open a mod', onclick: () => app.openMod() }, icon('plus')),
+        h('button', { class: 'soft add-mod', onclick: () => app.openMod() }, icon('plus'), 'Open mods'),
+        h('button', { class: 'round', title: 'Rescan mods (F5)', 'aria-label': 'Rescan mods', onclick: () => app.act('refresh') }, icon('refresh')),
         h('button', { class: 'round', title: 'Settings', 'aria-label': 'Settings', onclick: () => app.settings() }, icon('gear'))),
       this.heroBox,
       h('div', { class: 'find' }, h('label', {}, icon('search'), this.search), this.sortButton),
       this.chips, this.list);
     this.watch = new IntersectionObserver((seen) => this.seen(seen), { root: this.list, rootMargin: '160px' });
     this.visible = new Set();
-    // Sideways with the wheel: there is no scroll bar to grab.
-    this.chips.addEventListener('wheel', (e) => { this.chips.scrollLeft += e.deltaY || e.deltaX; e.preventDefault(); }, { passive: false });
   }
 
   reset() {
@@ -68,39 +68,41 @@ export class Panel {
       b.style.marginTop = '16px';
       return b;
     };
-    if (job?.state === 'running' && job.kind === 'fix' && job.total > 1) {
-      say('needs_fix', `${old ? 'Converting' : 'Fixing'} ${Math.min(job.done + 1, job.total)} of ${job.total}`,
-        this.app.mods.get(job.now)?.title, bar(job.done, job.total))
-        .append(h('button', { class: 'soft', onclick: () => this.app.act('stop') }, 'Stop'));
-      return;
-    }
-    if (!state.can_read) { say('error', 'One file is missing', 'The app needs it to read mods.'); return; }
+    if (!state.can_read) { say('error', 'Oodle is missing', 'Choose the library to read your mods.'); return; }
+    if (this.app.switching) { say('checking', 'Switching game version', 'Checking compatibility…'); return; }
     if (c.checking) {
       say('checking', 'Reading your mods', `${c.all - c.checking} of ${c.all}`, bar(c.all - c.checking, c.all));
       return;
     }
-    if (!state.has_game) {
-      say('none', 'Where is the game?', 'Drop a mod here to work on it, or show the app where the game is installed.',
-        h('button', { class: 'main', onclick: () => this.app.choose('game') }, icon('folder'), 'Find the game'));
-      return;
-    }
-    if (!c.all) {
-      say('none', 'No mods installed', 'Costumes and weapons you install for the game show up here.');
-      return;
-    }
-    const n = c.needs_fix;
-    if (n) {
-      say('needs_fix', old ? `${plural(n, 'mod')} will crash your game` : `${plural(n, 'mod')} ${n === 1 ? 'needs' : 'need'} fixing`,
-        old ? `Made for game update 1.005. Yours is version 1.004.`
-          : `Made before game update 1.005. The game crashes when ${n === 1 ? 'it is' : 'they are'} worn.`,
-        h('button', {
-          class: 'main warm', disabled: job?.state === 'running',
-          onclick: () => this.app.act('fix', { all: true, order: this.shown }),
-        }, icon('spark'), n === 1 ? (old ? 'Convert it' : 'Fix it') : `${old ? 'Convert' : 'Fix'} all ${n}`),
-        h('div', { class: 'under' }, 'The originals are kept. Every one can be undone.'));
-    } else {
-      say('patched', 'Everything is ready',
-        `${plural(c.patched, 'mod')} with models, all made for game version ${old ? '1.004' : '1.005 and newer'}.`);
+    const busy = job?.state === 'running';
+    const mods = [...this.app.mods.values()];
+    const n = c.needs_fix, backups = mods.filter((m) => m.undo).length;
+    const downloaded = mods.filter((m) => m.origin && m.state === 'needs_fix').length;
+    const action = verb(old);
+    const title = n ? `${plural(n, 'mod')} to ${action.toLowerCase()}`
+      : !c.all ? 'Open your first mod' : c.error ? 'Check unreadable mods' : 'No changes needed';
+    const look = n ? 'needs_fix' : c.error ? 'error' : c.all ? 'patched' : 'none';
+    say(look, title, n ? `${n - downloaded} installed · ${downloaded} opened`
+      : !c.all ? 'Open a download or choose the game folder.' : `${c.patched} compatible · ${c.none} without meshes`,
+      h('div', { class: 'batch-actions' },
+        n ? h('button', { class: 'main warm', disabled: busy, onclick: () => review(this.app) }, icon('spark'), `${action} mods`)
+          : h('button', { class: 'soft', disabled: busy, onclick: () => this.app.openMod() }, icon('plus'), 'Open mods'),
+        h('button', { class: 'soft', disabled: busy, onclick: () => review(this.app, true) }, icon('undo'), backups ? `Restore (${backups})` : 'Restore')),
+      !state.has_game && h('button', { class: 'link locate', onclick: () => this.app.choose('game') }, 'Find game folder'));
+    const mode = (backward) => h('button', {
+      disabled: busy, class: old === backward ? 'on' : '', 'aria-pressed': String(old === backward),
+      title: `Scan for game version ${target(backward)} without changing files`,
+      onclick: async () => {
+        if (old === backward) return;
+        if (this.app.sheet.isOpen) this.app.sheet.close();
+        this.app.card.hide();
+        const state = await this.app.act('settings', { old_game: backward });
+        if (state) this.app.setState(state);
+      },
+    }, `${verb(backward)} · ${target(backward)}`);
+    this.heroBox.prepend(h('div', { class: 'either target', role: 'group', 'aria-label': 'Target game version' }, mode(false), mode(true)));
+    if (job && !busy && !['search', 'draft', 'open'].includes(job.kind)) {
+      this.heroBox.querySelector('.top').append(h('button', { class: 'link', onclick: () => this.app.card.show(job) }, 'Last result'));
     }
     const there = [...this.app.mods.values()].filter((m) => m.source === 'mods');
     const menu = there.some((m) => m.kind === 'framework') || !there.some((m) => m.menu);
@@ -117,15 +119,19 @@ export class Panel {
   }
 
   options() {
-    const all = [...this.app.mods.values()].filter((m) => m.kind !== 'framework');
+    const all = [...this.app.mods.values()];
     const count = (test) => all.filter(test).length;
     const out = [['all', 'All', all.length]];
     const add = (key, label, test, look) => {
       const n = count(test);
       if (n) out.push([key, label, n, look]);
     };
-    add('needs_fix', this.app.state.old_game ? 'Need converting' : 'Need fixing', (m) => m.state === 'needs_fix', 'needs_fix');
+    add('needs_fix', this.app.state.old_game ? 'Unpatch' : 'Patch', (m) => m.state === 'needs_fix', 'needs_fix');
     add('error', 'Unreadable', (m) => m.state === 'error', 'error');
+    add('undo', 'Backups', (m) => m.undo);
+    add('patched', 'Compatible', (m) => m.state === 'patched');
+    add('dresscode', 'Dresscode', (m) => m.format === 'dresscode' && m.kind !== 'framework');
+    add('pak', 'Paks', (m) => m.format === 'pak' && m.kind !== 'framework');
     const people = {};
     for (const m of all) for (const w of m.who) people[w] = (people[w] || 0) + 1;
     for (const [w, n] of Object.entries(people).sort((a, b) => b[1] - a[1])) out.push([`who:${w}`, w, n]);
@@ -136,7 +142,9 @@ export class Panel {
 
   passes(m) {
     const f = this.filter;
-    if (f === 'needs_fix' || f === 'error') return m.state === f;
+    if (f === 'undo') return m.undo;
+    if (f === 'dresscode' || f === 'pak') return m.format === f && m.kind !== 'framework';
+    if (f === 'needs_fix' || f === 'error' || f === 'patched') return m.state === f;
     if (f.startsWith('who:')) return m.who.includes(f.slice(4));
     if (f === 'weapon') return m.kind === 'weapon';
     if (f === 'rest') return !m.models.length && m.state !== 'checking';
@@ -146,9 +154,12 @@ export class Panel {
   drawChips() {
     const options = this.options();
     if (!options.some(([k]) => k === this.filter)) { this.filter = 'all'; return false; }
-    swap(this.chips, options.map(([key, label, n, look]) => h('button', {
-      class: `chip${key === this.filter ? ' on' : ''}`, onclick: () => this.pick(key),
-    }, look && h('i', { class: `orb ${look}` }), label, h('small', {}, n))));
+    const more = h('select', { 'aria-label': 'Filter mods', onchange: (e) => this.pick(e.target.value) },
+      h('option', { disabled: true, selected: true }, 'Filters'),
+      options.map(([key, label, n], i) => h('option', { value: key, selected: i >= 2 && key === this.filter }, `${label} (${n})`)));
+    swap(this.chips, options.slice(0, 2).map(([key, label, n, look]) => h('button', {
+      class: `chip${key === this.filter ? ' on' : ''}`, 'aria-pressed': String(key === this.filter), onclick: () => this.pick(key),
+    }, look && h('i', { class: `orb ${look}` }), label, h('small', {}, n))), options.length > 2 && more);
     return true;
   }
 
@@ -163,7 +174,7 @@ export class Panel {
 
     const words = this.search.value.toLowerCase().split(/\s+/).filter(Boolean);
     const found = [...mods.values()].filter((m) => {
-      const text = [m.title, m.author, m.key, ...m.who, ...m.models.map((x) => x.label)].join(' ').toLowerCase();
+      const text = [m.title, m.author, m.key, m.origin, m.relative, ...m.who, ...m.models.map((x) => x.label)].join(' ').toLowerCase();
       return this.passes(m) && words.every((w) => text.includes(w));
     });
     const by = (a, b) => (this.newest
@@ -202,7 +213,7 @@ export class Panel {
       t.style.setProperty('--drift', `${[...m.id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 101, 7)}%`);
       this.tiles.set(m.id, t);
     }
-    const look = [m.stamp, m.state, m.title, m.who.join()].join('|');
+    const look = [m.stamp, m.state, m.title, m.who.join(), m.undo, this.app.state.old_game].join('|');
     if (t.dataset.look !== look) {
       t.dataset.look = look;
       const picture = t.dataset.pic === m.stamp ? [...t.querySelectorAll('img')] : [];
@@ -211,7 +222,9 @@ export class Panel {
       swap(t, picture, !waiting && !m.models.length && !m.art.length && h('span', { class: 'glyph' }, icon(m.kind === 'framework' ? 'hanger' : 'box')),
         h('i', { class: `orb ${m.state}` }),
         h('span', { class: 'cap' }, h('b', {}, m.title), h('span', {}, who)));
-      t.title = m.title;
+      const status = { needs_fix: `Needs ${verb(this.app.state.old_game).toLowerCase()}`, patched: 'Compatible', none: 'No meshes', checking: 'Checking', error: 'Unreadable' };
+      t.title = `${m.title} · ${status[m.state]}${m.undo ? ' · Backup available' : ''}`;
+      t.setAttribute('aria-label', t.title);
       if (!picture.length) {
         delete t.dataset.pic;
         t.classList.toggle('empty', waiting || m.models.length > 0 || m.art.length > 0);
@@ -269,6 +282,7 @@ export class Panel {
   // The picture on a tile: the portrait if there is one, the author's own
   // artwork until it has been drawn.
   async dress(m, quietly = false) {
+    if (!m) return;
     const t = this.tiles.get(m.id);
     if (!t || t.dataset.pic === m.stamp || m.state === 'checking') return;
     const key = this.keyOf(m);

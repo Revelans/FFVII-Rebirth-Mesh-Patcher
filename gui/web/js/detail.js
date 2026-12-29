@@ -4,7 +4,8 @@
 import { address } from './api.js';
 import { h, icon, megabytes, swap } from './dom.js';
 import { places } from './places.js';
-import { parts } from './parts.js';
+import { review, verb, target } from './batch.js';
+import { parts, inspectMod } from './parts.js';
 
 const KIND = { costume: 'Costume', weapon: 'Weapon', textures: 'Textures', other: 'Extras', framework: 'Costume menu' };
 
@@ -18,8 +19,8 @@ export class Detail {
     if (m.kind === 'framework') return ['The menu your Dresscode costumes appear in', ''];
     return {
       checking: ['Reading it', ''],
-      needs_fix: old ? ['Will crash your game', 'made for update 1.005'] : ['Needs fixing', 'made before game update 1.005'],
-      patched: ['Works with your game', old ? 'version 1.004' : 'version 1.005 and newer'],
+      needs_fix: [`Needs ${old ? 'unpatching' : 'patching'}`, `target ${target(old)}`],
+      patched: ['Compatible mesh layout', `game ${target(old)}`],
       none: ['Nothing to fix', 'there is no model inside'],
       error: ['Could not be read', ''],
     }[m.state];
@@ -37,11 +38,19 @@ export class Detail {
     about.forEach((x, i) => line.append(...(i ? [h('i', {}, '/'), x] : [x])));
     this.el.classList.toggle('rise', fresh);
     if (fresh) { this.el.style.animation = 'none'; void this.el.offsetWidth; this.el.style.animation = ''; }
+    const group = m.origin_path ? [...app.mods.values()].filter((x) => x.origin_path === m.origin_path) : [m];
+    const many = m.models.length > 1;
+    const browse = (step) => {
+      if (many) app.turn(step);
+      else app.select(group[(group.indexOf(m) + group.length + step) % group.length].id);
+    };
     swap(this.el,
-      m.models.length > 1 && h('div', { class: 'turner' },
-        h('button', { 'aria-label': 'Previous model', onclick: () => app.turn(-1) }, icon('left')),
-        h('div', {}, model.label, h('small', {}, `${app.which + 1} / ${m.models.length}`)),
-        h('button', { 'aria-label': 'Next model', onclick: () => app.turn(1) }, icon('right'))),
+      (many || group.length > 1) && h('div', { class: 'turner' },
+        h('button', { 'aria-label': 'Previous model', onclick: () => browse(-1) }, icon('left')),
+        h('button', { class: 'browse', title: 'Browse models and variants', 'aria-label': 'Browse models and variants', onclick: () => this.browse(group) },
+          h('span', {}, many ? model?.label : m.relative),
+          h('small', {}, many ? `Models ${app.which + 1}/${m.models.length}` : `Files ${group.indexOf(m) + 1}/${group.length}`), icon('layers')),
+        h('button', { 'aria-label': 'Next model', onclick: () => browse(1) }, icon('right'))),
       h('div', { class: 'kicker' }, [who, m.state !== 'checking' && KIND[m.kind]].filter(Boolean).join('  \u2022  ')),
       h('h1', { class: m.title.length > 26 ? 'long' : '' }, m.title),
       line,
@@ -63,29 +72,43 @@ export class Detail {
       h('div', { class: 'acts' }, h('button', { class: 'soft', onclick: () => app.openMod() }, icon('plus'), 'Open a mod')));
   }
 
+  browse(group) {
+    const { app } = this;
+    app.sheet.open({
+      title: 'Models and variants', about: app.at,
+      text: 'Choose a preview. Patching applies to the whole mod file.',
+      body: group.map((m) => [
+        h('div', { class: 'source' }, m.relative),
+        (m.models.length ? m.models : [{ label: m.title }]).map((model, i) =>
+          h('button', { class: 'pick', 'aria-pressed': String(m.id === app.at && app.which === i),
+            onclick: () => { app.sheet.close(); app.select(m.id, i); } },
+          icon(m.id === app.at && app.which === i ? 'check' : 'eye'),
+          h('span', {}, h('b', {}, model.label || m.title), h('small', {}, model.who || m.title)))),
+      ]),
+    });
+  }
+
   actions(m) {
     const { app } = this, old = app.state.old_game;
-    const busy = app.job?.state === 'running';
-    const loose = m.source === 'drop' || m.source === 'made';
-    const soft = (pic, text, fn, off) => h('button', { class: 'soft', disabled: busy || off, onclick: fn }, icon(pic), text);
-    const bare = (pic, text, fn) => h('button', { class: 'soft bare', title: text, 'aria-label': text, disabled: busy, onclick: fn }, icon(pic));
-    const out = [];
+    const disabled = app.job?.state === 'running';
+    const button = (glyph, label, onclick, style = 'soft') =>
+      h('button', { class: style, disabled, onclick }, icon(glyph), label);
+    const primary = [], tools = [];
     if (m.state === 'needs_fix') {
-      const text = loose ? (old ? 'Make a 1.004 copy' : 'Make a fixed copy') : (old ? 'Convert this mod' : 'Fix this mod');
-      out.push(h('button', { class: 'main warm', disabled: busy, onclick: () => app.act('fix', { id: m.id }) }, icon('spark'), text));
+      primary.push(button('spark', `${verb(old)} ${m.origin ? 'a copy' : 'mod'}`, () => review(app, false, m), 'main warm'));
     }
-    if (m.undo) out.push(soft('undo', 'Undo the fix', () => app.act('undo', { id: m.id })));
-    const readable = m.models.length > 0 && m.state !== 'error' && m.kind !== 'framework';
-    if (readable && m.format === 'dresscode') {
-      out.push(soft('pin', 'Wear it without Dresscode', () => places(app, m, 'to_pak')));
-    } else if (readable) {
-      out.push(soft('swap', m.kind === 'weapon' ? 'Use on another weapon' : 'Use on another costume', () => places(app, m, 'move')));
+    if (m.undo) primary.push(button('undo', 'Restore', () => review(app, true, m)));
+    if (m.kind !== 'framework' && !['checking', 'error'].includes(m.state)) {
+      if (m.format === 'dresscode') {
+        primary.push(button('pin', 'Convert to pak', () => places(app, m, 'to_pak')));
+      } else {
+        primary.push(button('hanger', 'Convert to Dresscode', () => app.act('draft', { id: m.id })));
+        tools.push(button('swap', 'Change slot', () => places(app, m, 'move')));
+      }
+      if (m.count || m.models.length) tools.push(button('layers', 'Edit parts', () => parts(app, m)));
     }
-    if (readable && !app.stage.none) out.push(soft('layers', 'Leave parts out', () => parts(app, m)));
-    if (readable && m.format === 'pak') out.push(soft('hanger', 'Add to the Dresscode menu', () => app.act('draft', { id: m.id })));
-    out.push(bare('folder', 'Show the files', () => app.act('open', { what: 'mod', id: m.id })));
-    if (loose) out.push(bare('close', 'Take it off the list', () => app.act('forget', { id: m.id })));
-    return h('div', { class: 'acts' }, out);
+    tools.push(button('folder', 'Files & details', () => inspectMod(app, m)));
+    return h('div', { class: 'acts' }, primary, h('div', { class: 'tools' }, tools));
   }
 
   trouble(text) {
@@ -104,7 +127,7 @@ export class Detail {
     if (person && marks.head) list.push(['face', 'Face', 'face']);
     if (list.length < 2) { swap(this.viewsBox); return; }
     swap(this.viewsBox, list.map(([key, label, pic]) => h('button', {
-      class: key === 'full' ? 'on' : '', 'aria-label': label,
+      class: key === 'full' ? 'on' : '', 'aria-label': label, title: label,
       onclick: (e) => {
         this.app.stage.view(key);
         for (const b of this.viewsBox.children) b.classList.toggle('on', b === e.currentTarget);

@@ -40,7 +40,7 @@ class App {
     if (!state.can_read) setup(this);
     if (state.job) this.hear({ kind: 'job', job: state.job });
     this.act('awake');
-    if (this.stage.none) this.toast('This computer cannot show 3D here, so there are no previews. Everything else works.', true);
+    if (this.stage.none) this.toast('3D preview unavailable. Mod tools are still available.');
   }
 
   // Everything there is to know. Afterwards the app tells what changes.
@@ -76,6 +76,14 @@ class App {
   }
 
   setState(state) {
+    if (this.state && this.state.old_game !== state.old_game) {
+      this.switching = true;
+      this.panel.filter = 'all';
+      for (const mod of this.mods.values()) {
+        mod.state = 'checking';
+        mod.undo = false;
+      }
+    }
     this.state = state;
     this.count();
     const calm = state.calm || matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -86,8 +94,10 @@ class App {
   }
 
   setMods(mods) {
+    this.switching = false;
     this.mods = new Map(mods.map((m) => [m.id, m]));
     this.count();
+    this.panel.hero();
     this.panel.fill();
     if (this.at && !this.mods.has(this.at)) this.select(null);
     else this.detail.show();
@@ -99,7 +109,7 @@ class App {
   count() {
     const c = { all: 0, checking: 0, needs_fix: 0, patched: 0, none: 0, error: 0 };
     for (const m of this.mods.values()) {
-      if (m.source === 'drop' || m.source === 'made' || m.kind === 'framework') continue;
+      if (m.kind === 'framework') continue;
       c.all += 1;
       c[m.state] += 1;
     }
@@ -145,7 +155,10 @@ class App {
     const { id } = mod;
     try {
       const shown = await this.portraits.after(this.stage.show(id, model.pid));
-      if (shown && this.at === id) this.detail.arrived(shown);
+      if (shown && this.at === id) {
+        this.detail.arrived(shown);
+        this.sheet.preview?.(shown);
+      }
     } catch (e) {
       if (this.at !== id) return;
       this.stage.clear();
@@ -193,10 +206,12 @@ class App {
     for (const i of ids) if (this.mods.has(i)) next.set(i, this.mods.get(i));
     this.mods = next;
     this.panel.fill();
-    if (this.at && !next.has(this.at)) { this.at = null; this.greet(); }
+    this.count();
+    if (this.at && !next.has(this.at)) { this.select(null); this.greet(); }
   }
 
   hearJob(job) {
+    job.old_game = this.state.old_game;
     this.job = job;
     const running = job.state === 'running';
     this.portraits.pause(running);
@@ -205,6 +220,7 @@ class App {
     this.stage.scan(running && job.now === this.at && !!this.at);
     if (!running && job.kind === 'search' && job.state === 'done') found(this, job.results[0]);
     if (!running) {
+      this.sheet.body?.dispatchEvent(new CustomEvent('jobend', { detail: job }));
       // The order stays until the list is looked at in another way: tiles
       // jumping about just as they turn green would hide what happened.
       if (!this.panel.drawChips()) this.panel.fill();
@@ -272,9 +288,9 @@ class App {
     this.stage.setFrame(frame);
     // Progress stands where the buttons were, below the words, or in the
     // middle while a sheet hides those.
-    const wide = Math.min(440, free - 24);
+    const wide = Math.min(440, open ? Math.max(300, free - 24) : free - 24);
     $('job').style.width = `${wide}px`;
-    $('job').style.left = `${open ? left + (free - wide) / 2 : $('detail').offsetLeft}px`;
+    $('job').style.left = `${open ? Math.max(12, side.offsetLeft - wide - 18 - Math.max(0, (free - wide) / 2)) : $('detail').offsetLeft}px`;
     this.lift();
     Object.assign($('frame').style, {
       left: `${x}px`, top: `${frame.y}px`, width: `${frame.w}px`, height: `${frame.h}px`,
@@ -291,6 +307,7 @@ class App {
   }
 
   key(e) {
+    if (document.querySelector('dialog[open]')) return;
     if (e.key === 'F5' || (e.ctrlKey && e.key === 'r')) {
       e.preventDefault();
       this.act('refresh');
@@ -303,7 +320,7 @@ class App {
       else document.activeElement?.blur();
       return;
     }
-    if (/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName) || this.sheet.isOpen) return;
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) || this.sheet.isOpen) return;
     const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -this.panel.columns, ArrowDown: this.panel.columns }[e.key];
     if (step) { e.preventDefault(); this.panel.walk(step); }
     if (e.key === '[' || e.key === ']') this.turn(e.key === ']' ? 1 : -1);
@@ -337,8 +354,7 @@ class App {
   settings() { settings(this); }
 
   openMod() {
-    if (this.state?.native) openMod(this);
-    else this.toast('Drop a mod on this window to open it.');
+    if (this.state?.can_read) openMod(this);
   }
 }
 

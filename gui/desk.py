@@ -21,12 +21,12 @@ import patch
 
 from formats import weapons
 
-from gui import library
+from gui import inspection, library
 from gui import pictures
 from gui import preview
 from gui import settings
 from gui import workshop
-from gui.jobs import Jobs, plain, sweep
+from gui.jobs import Jobs, Stopped, plain, sweep
 from gui.server import Problem, Raw
 
 WHERE_TO_FIND = [
@@ -71,8 +71,8 @@ class Desk:
         self.key = secrets.token_urlsafe(24)
         self.found = dict(game=config.GAME_DIR, oodle=config.OODLE_DLL)
         for table, names in (
-                (self.server.get, "state mods model texture art portrait places"),
-                (self.server.post, "awake show refresh keep fix undo stop "
+                (self.server.get, "state mods model texture art portrait places inspect parts"),
+                (self.server.post, "awake show refresh keep fix undo stop batch "
                                    "forget settings choose open draft picture "
                                    "publish discard to_pak move without search "
                                    "use_found quit")):
@@ -235,6 +235,7 @@ class Desk:
         return dict(mods=self.library.listing())
 
     def do_refresh(self, _args=None):
+        self.idle()
         self.library.refresh()
 
     def entry(self, args):
@@ -306,6 +307,59 @@ class Desk:
 
     def started(self, job):
         return dict(job=job.public())
+
+    def do_inspect(self, args):
+        return inspection.inspect(self.entry(args))
+
+    def do_parts(self, args):
+        return inspection.parts(self.entry(args))
+
+    def do_batch(self, args):
+        self.ready()
+        self.idle()
+        action, selected = args.get("action"), args.get("selected")
+        old = self.options["old_game"]
+        if args.get("old_game") is not old:
+            raise Problem("The target version changed. Review your selection again.")
+        if action not in ("fix", "copies", "undo") or not isinstance(selected, dict) or not selected:
+            raise Problem("Choose at least one mod.")
+        entries = []
+        for key, stamp in selected.items():
+            e = self.entry(dict(id=key))
+            eligible = e.undo if action == "undo" else e.state == "needs_fix"
+            if (not eligible or patch._is_dresscode(e.key) or e.stamp != stamp
+                    or not os.path.isfile(e.utoc) or library.stamp(e.utoc) != stamp):
+                raise Problem(f"{e.title} changed. Refresh and check your selection again.")
+            if action != "copies" and not library.folder_info(e)["in_place"]:
+                raise Problem("Save a copy of this download instead.")
+            entries.append(e)
+
+        destination = settings.out_dir(self.options)
+        if action == "copies" and args.get("beside"):
+            origin = entries[0].origin
+            if not origin or any(e.origin != origin for e in entries):
+                raise Problem("Choose one download to save beside it.")
+            destination = os.path.dirname(os.path.abspath(origin))
+
+        def work(job):
+            if action == "copies":
+                workshop.copy_selected(entries, destination, job, self.library)
+            elif action == "fix":
+                workshop.fix_installed(entries, job, self.library)
+            else:
+                for i, e in enumerate(entries):
+                    try:
+                        workshop.undo(e, job, self.library, i, len(entries))
+                    except Stopped:
+                        raise
+                    except Exception as ex:
+                        job.result(e.title, False, plain(ex), e.id)
+                        self.library.check([e])
+                        job.step(done=i + 1)
+
+        title = {"fix": "Unpatching" if old else "Patching",
+                 "undo": "Restoring backups", "copies": "Saving copies"}[action]
+        return self.started(self.jobs.start(action, title, work))
 
     def do_fix(self, args):
         self.ready()
@@ -398,6 +452,7 @@ class Desk:
 
     def do_forget(self, args):
         """Take a dropped mod off the list. The files stay where they are."""
+        self.idle()
         e = self.entry(args)
         if not e.origin:
             raise Problem("That one is installed.")
@@ -457,6 +512,7 @@ class Desk:
         if pictures.kind_of(body) != "image/png":
             raise Problem("that picture could not be used")
         names = {"icon"} | {o["folder"] for o in s["form"]["outfits"]}
+        names.update(s["form"].get("picture_keys", ()))
         if args.get("name") in names:
             s["pictures"][args["name"]] = body
 
@@ -464,7 +520,8 @@ class Desk:
         s = self.sketch(args)
         e = self.entry(dict(id=s["entry"]))
         form = args.get("form") or {}
-        self.options.update(dict(author=str(form.get("author") or "")[:120]))
+        if not form.get("restore"):
+            self.options.update(dict(author=str(form.get("author") or "")[:120]))
 
         def work(job):
             workshop.publish(e, s, form, s["pictures"], job, self.options,

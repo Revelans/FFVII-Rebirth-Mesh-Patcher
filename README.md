@@ -29,8 +29,11 @@ it), put it in any folder and open it.
 
 1. It lists the mods in your game, shows each one in 3D and says which are
    broken.
-2. Press **Fix all**. The originals are kept, and any fix can be undone.
-3. A mod you have not installed yet? Drop its folder or `.zip` on the window.
+2. Choose **Patch · 1.005** or **Unpatch · 1.004** for your game version.
+   Switching targets only rescans the list.
+3. Choose **Patch mods** or **Unpatch mods**, review the selection, then
+   press the button showing how many mods will change.
+4. For a download, choose **Open mods** or drop its folder or archive on the window.
 
 The first time, it may tell you that one file is missing. That is the Oodle
 library, which can't be included, and the app offers to look for it on your
@@ -65,11 +68,9 @@ get one.
 affiliated with any mod or its author. Please raise problems with this tool on
 its own issue tracker only — the mod authors did not write it and cannot help.
 
-**It may stop working when mods update.** A version already built for V1.005 or
-later needs no patching, and a future file-layout change may need this tool
-updated first. It refuses rather than guesses when it meets something it does
-not recognise, so a mismatch shows up as "could not be read", not as a broken
-install.
+**Future game updates may change the mesh format.** Mods already built for
+V1.005 need no patching for that version. Check compatibility again after a
+game update. The tool reports unrecognised layouts as "could not be read".
 
 ---
 
@@ -77,18 +78,37 @@ install.
 
 | To do this | Use |
 |---|---|
-| Fix every mod that needs it | **Fix all**, at the top left |
-| Fix one, or put its original back | **Fix this mod** / **Undo the fix** |
-| Fix a mod before installing it | drop it on the window, then **Make a fixed copy** |
-| Have a pak mod replace another costume or weapon | **Use on another costume** |
-| Wear a Dresscode costume without Dresscode | **Wear it without Dresscode** |
-| Put a pak mod in the Dresscode menu | **Add to the Dresscode menu** |
-| Leave out a hat, a coat, a buckle | **Leave parts out** |
-| Play on game version 1.004 | choose it in the settings; mods are then converted back |
+| Update older mods for 1.005 | **Patch · 1.005** → **Patch mods** |
+| Convert newer mods for 1.004 | **Unpatch · 1.004** → **Unpatch mods** |
+| Put back one or several originals | Select the target you used before, then **Restore** |
+| Work on a single mod | Select its tile and use the buttons below the title |
+| Check mesh compatibility, missing files or the source location | **Files & details** |
+| Choose which model or file to preview | Open the selector above the title or use its arrows |
+| Replace another costume or weapon | **Change slot**, then choose one or more targets |
+| Use a Dresscode mod without the menu | **Convert to pak** |
+| Make a menu mod from paks | **Convert to Dresscode** |
+| Hide or bring back a hat, coat or buckle | **Edit parts**, then **Save edited copy** |
+| Check the latest output, warnings or errors | **Last result** → **View log** when available |
 
-Only the first two change an installed mod. The rest make a new copy and leave
-yours as it is. The copy goes beside the file you dropped or, for an installed
-mod, into `Documents\FFVII Rebirth Mesh Patcher` (the settings can change that).
+**In place** updates the selected files and saves originals first. Close the
+game before applying changes. Unpacked folders keep their own
+`_patch_backups` or `_unpatch_backups`. Open the same folder again to restore
+them. **Unpatch** converts meshes for 1.004 even if you have no backups.
+**Restore** replaces files with saved originals, which may need patching again.
+
+**Save copies** leaves the source untouched. Archives always use this mode.
+Choose a location before saving. Other variants in the same download keep
+their existing mesh layouts, so check each one before installing it.
+Conversions, slot changes and part edits also create separate copies beside
+the download or, for installed mods, in the output folder set in Settings.
+
+For a mod with variants, open the **whole folder**. In **Convert to Dresscode**,
+use **Outfits** to name each costume and choose whether to group them in one
+mod. If the folder contains add-ons, **Variants** lets you combine paks, name
+each combination and limit it to specific outfits. Leave the outfit selection
+empty to apply it to all outfits. **Keep add-ons as files** leaves optional
+paks separate. If a complete conversion record is available, **Restore original
+menu** rebuilds that menu. Turn it off to edit the new listing.
 
 - **Looking around:** drag to turn the model, scroll to zoom. The arrow keys go
   through the list, `[` and `]` through the models of one mod, and `F5` looks

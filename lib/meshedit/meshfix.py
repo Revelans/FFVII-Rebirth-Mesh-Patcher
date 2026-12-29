@@ -1,5 +1,5 @@
 """
-meshfix.py -- converts a pre-1.005 skeletal mesh to the 1.005+ layout.
+meshfix.py -- converts a pre-1.005 skeletal mesh to the 1.005 layout.
 
 Three things changed. This header covers the first, which is what makes the game
 crash; the other two are documented beside the code that handles them, further

@@ -1,5 +1,6 @@
 import { h, icon, path, swap } from './dom.js';
 import { ask, toggle } from './sheet.js';
+import { target, verb } from './batch.js';
 
 const row = (title, text, ...buttons) => h('div', { class: 'row' }, h('div', {}, h('b', {}, title), text && h('p', {}, text)), buttons);
 const soft = (text, fn) => h('button', { class: 'soft', onclick: fn }, text);
@@ -17,7 +18,7 @@ export function settings(app) {
       if (focus) body.querySelector(`[aria-label="${focus}"]`)?.focus({ preventScroll: true });
     };
     const ask = async (what) => { await app.choose(what); fill(); };
-    const version = (old, text) => h('button', { class: s.old_game === old ? 'on' : '', onclick: () => set({ old_game: old }) }, text);
+    const version = (old) => h('button', { class: s.old_game === old ? 'on' : '', 'aria-pressed': String(s.old_game === old), onclick: () => set({ old_game: old }) }, `${verb(old)} · ${target(old)}`);
     const calm = document.body.classList.contains('calm');
     const effect = (key, title, hint) => {
       const button = toggle(title, s.effects[key], (on) => set({ [key]: on }));
@@ -25,8 +26,9 @@ export function settings(app) {
       return row(title, hint, button);
     };
     swap(app.sheet.body,
-      h('h4', {}, 'Your game'),
-      h('div', { class: 'either' }, version(false, '1.005 or newer'), version(true, '1.004')),
+      h('h4', {}, 'Target game version'),
+      h('div', { class: 'either' }, version(false), version(true)),
+      h('p', { class: 'setup' }, 'Switching targets only rescans your mods. Unpatch converts newer meshes for 1.004. Restore puts back the files saved before a change.'),
       row('Folder', s.game ? path(s.game) : 'Not found', s.has_game && soft('Open', () => app.act('open', { what: 'game' })), soft(s.game ? 'Change' : 'Find', () => ask('game'))),
       row('Oodle library', s.oodle ? path(s.oodle) : 'Missing. The app cannot read mods without it.', soft('Change', () => ask('oodle'))),
       h('h4', {}, 'Files'),
@@ -61,11 +63,12 @@ export function openMod(app) {
     if (got && got.chosen !== false) app.sheet.close();
   };
   app.sheet.open({
-    title: 'Open a mod',
-    text: 'Drop it anywhere in this window, or choose it here. The files themselves are left as they are.',
+    title: 'Open mods',
+    text: 'Drop files anywhere in the window or choose them below. Opening a mod leaves the files untouched.',
     body: [
-      row('A download', 'A .zip, .7z or .rar, just as it came.', soft('Choose', pick('mod'))),
-      row('A folder', 'A mod you have unpacked.', soft('Choose', pick('mod_folder')))],
+      row('Downloads or mod files', 'Choose one or more .zip, .7z, .rar, .pak, .utoc or .ucas files. Keep each mod’s files together.', soft('Choose files', pick('mod'))),
+      row('Folder with variants', 'Open the whole folder to include extra outfits, textures, optional files and conversion settings.', soft('Choose folder', pick('mod_folder'))),
+      row('Installed mods', 'Scan the game’s Mods and ~mods folders.', soft(app.state.has_game ? 'Rescan' : 'Find game', app.state.has_game ? () => { app.act('refresh'); app.sheet.close(); } : pick('game')))],
   });
 }
 
