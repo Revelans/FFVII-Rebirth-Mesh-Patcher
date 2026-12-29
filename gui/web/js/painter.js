@@ -39,7 +39,7 @@ export class Painter {
     this.scene.environmentIntensity = 1.08;
     lamps(this.scene, { shadows: 1024 });
     this.turn = new THREE.Group();
-    this.scene.add(this.turn);
+    this.scene.add(this.turn, ...closers());
     this.camera = new THREE.PerspectiveCamera(FOV, 1, 0.05, 60);
     this.before = Promise.resolve();
   }
@@ -77,7 +77,7 @@ export class Painter {
       this.renderer.render(this.scene, this.camera);
 
       const out = canvas(w, h), pen = out.getContext('2d');
-      if (card) backdrop(pen, w, h);
+      if (card) await backdrop(pen, w, h);
       pen.imageSmoothingQuality = 'high';
       pen.drawImage(this.canvas, 0, 0, w, h);
       if (card) vignette(pen, w, h);
@@ -90,33 +90,64 @@ export class Painter {
   }
 }
 
-// What a picture made for the Dresscode menu stands in front of.
-function backdrop(pen, w, h) {
-  const g = pen.createRadialGradient(w * 0.5, h * 0.36, 0, w * 0.5, h * 0.42, h * 0.86);
-  g.addColorStop(0, '#2b6a62');
-  g.addColorStop(0.45, '#123a39');
-  g.addColorStop(1, '#040d0f');
-  pen.fillStyle = g;
+// Hair is drawn with holes in it, and what is left counts as half clear, even in
+// front of a face: whatever the picture stands on would shine through. Doubling
+// it twice closes it. This comes after everything solid and before anything that
+// is meant to be clear.
+function closers() {
+  const twice = new THREE.ShaderMaterial({
+    depthTest: false, depthWrite: false, blending: THREE.CustomBlending,
+    blendSrc: THREE.ZeroFactor, blendDst: THREE.OneFactor,
+    blendSrcAlpha: THREE.DstAlphaFactor, blendDstAlpha: THREE.OneFactor,
+    vertexShader: 'void main(){ gl_Position = vec4(position.xy, 0., 1.); }',
+    fragmentShader: 'void main(){ gl_FragColor = vec4(0., 0., 0., 1.); }',
+  });
+  return [900, 901].map((order) => {
+    const all = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), twice);
+    all.frustumCulled = false;
+    all.renderOrder = order;
+    return all;
+  });
+}
+
+let stream = null;
+const lifestream = () => {
+  stream ||= fetch(new URL('../img/lifestream.webp', import.meta.url))
+    .then((r) => r.blob()).then((b) => createImageBitmap(b)).catch(() => null);
+  return stream;
+};
+
+// What a picture made for the Dresscode menu stands in front of: the Lifestream,
+// a little out of focus.
+async function backdrop(pen, w, h) {
+  const deep = pen.createRadialGradient(w * 0.5, h * 0.40, 0, w * 0.5, h * 0.44, h * 0.90);
+  deep.addColorStop(0, '#07402c');
+  deep.addColorStop(0.5, '#021e16');
+  deep.addColorStop(1, '#010e0b');
+  pen.fillStyle = deep;
   pen.fillRect(0, 0, w, h);
-  pen.globalCompositeOperation = 'lighter';
-  pen.filter = `blur(${Math.round(w / 90)}px)`;
-  for (let i = 0; i < 9; i++) {
-    const y = h * (0.12 + i * 0.075);
-    pen.strokeStyle = `rgba(${i % 3 ? '70,210,170' : '60,150,200'},${0.05 + (i % 4) * 0.025})`;
-    pen.lineWidth = h * (0.004 + (i % 3) * 0.004);
-    pen.beginPath();
-    pen.moveTo(-20, y + h * 0.10);
-    pen.bezierCurveTo(w * 0.3, y - h * 0.16, w * 0.65, y + h * 0.18, w + 20, y - h * 0.05);
-    pen.stroke();
-  }
+  const picture = await lifestream();
+  if (!picture) return;
+  const k = Math.max(w / picture.width, h / picture.height) * 1.25;
+  pen.imageSmoothingQuality = 'high';
+  pen.globalCompositeOperation = 'screen';
+  pen.globalAlpha = 0.8;
+  pen.filter = `blur(${w / 420}px)`;
+  pen.drawImage(picture, w * 0.62 - picture.width * k * 0.5, h * 0.42 - picture.height * k * 0.44, picture.width * k, picture.height * k);
   pen.filter = 'none';
+  pen.globalAlpha = 1;
   pen.globalCompositeOperation = 'source-over';
+  const edge = pen.createRadialGradient(w * 0.5, h * 0.42, h * 0.20, w * 0.5, h * 0.46, h * 0.80);
+  edge.addColorStop(0, 'rgba(1,14,11,0)');
+  edge.addColorStop(1, 'rgba(1,14,11,0.78)');
+  pen.fillStyle = edge;
+  pen.fillRect(0, 0, w, h);
 }
 
 function vignette(pen, w, h) {
   const g = pen.createLinearGradient(0, h * 0.72, 0, h);
-  g.addColorStop(0, 'rgba(3,10,12,0)');
-  g.addColorStop(1, 'rgba(3,10,12,0.72)');
+  g.addColorStop(0, 'rgba(1,14,11,0)');
+  g.addColorStop(1, 'rgba(1,14,11,0.72)');
   pen.fillStyle = g;
   pen.fillRect(0, h * 0.7, w, h * 0.3);
 }
