@@ -26,6 +26,10 @@ echo     Tip: you can also just drag mod folders -- or .zip/.7z/.rar archives,
 echo     even one containing several mods -- onto patch.py.
 echo     --path needs no game installed, only the Oodle DLL.
 echo.
+echo The same with a window and 3D previews (first, once:
+echo pip install -r requirements-app.txt):
+echo     python app.py
+echo.
 echo Also in this folder (each takes the same drag-and-drop):
 echo     python unpatch.py ...                the patcher in REVERSE: mods back to
 echo                                           game version 1.004. EVERY patch.py
