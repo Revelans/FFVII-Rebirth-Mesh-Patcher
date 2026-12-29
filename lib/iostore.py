@@ -30,6 +30,7 @@ This is easy to get wrong, and wrong reads look like random garbage.
 """
 
 import ctypes
+import functools
 import os
 import struct
 import sys
@@ -258,31 +259,26 @@ class Toc:
         o = self.hdr_size
 
         # --- Chunk IDs: 12 bytes each. Byte 11 is the chunk type. ---
-        self.chunk_ids = [data[o + i * 12: o + i * 12 + 12] for i in range(self.n)]
+        self.chunk_ids = self._table(o, self.n, 12, lambda raw: raw)
         o += self.n * 12
 
         # --- Offsets and lengths: 10 bytes each, and BIG-endian (unlike the rest
         #     of the file). Remember the offset is virtual, not a file position.
-        self.offlen = []
-        for i in range(self.n):
-            raw = data[o + i * 10: o + i * 10 + 10]
-            self.offlen.append((int.from_bytes(raw[0:5], "big"),
-                                int.from_bytes(raw[5:10], "big")))
+        self.offlen = self._table(o, self.n, 10, lambda raw: (
+            int.from_bytes(raw[0:5], "big"),
+            int.from_bytes(raw[5:10], "big")))
         o += self.n * 10
 
         # --- Compression blocks: 12 bytes each, bit-packed. This table is what
         #     maps a block number to its real position inside the .ucas.
         self.cb_off = o
-        self.blocks = []
-        for _ in range(self.cb_count):
-            raw = data[o: o + 12]
-            self.blocks.append((
-                int.from_bytes(raw[0:5], "little"),    # position in .ucas
-                int.from_bytes(raw[5:8], "little"),    # compressed size
-                int.from_bytes(raw[8:11], "little"),   # uncompressed size
-                raw[11],                               # 0 = stored, 1+ = a method
-            ))
-            o += 12
+        self.blocks = self._table(o, self.cb_count, 12, lambda raw: (
+            int.from_bytes(raw[0:5], "little"),    # position in .ucas
+            int.from_bytes(raw[5:8], "little"),    # compressed size
+            int.from_bytes(raw[8:11], "little"),   # uncompressed size
+            raw[11],                               # 0 = stored, 1+ = a method
+        ))
+        o += self.cb_count * 12
 
         # --- Compression method names. Index 0 is implicitly "None", so the
         #     stored names begin at index 1.
@@ -301,7 +297,17 @@ class Toc:
         self.meta_off = o
 
         self.path = utoc_path
-        self.ucas = open(os.path.splitext(utoc_path)[0] + ".ucas", "rb")
+        self.ucas_path = os.path.splitext(utoc_path)[0] + ".ucas"
+        self._ready()
+
+    def _table(self, at, count, width, decode):
+        """The rows of one of the tables above, decoded."""
+        d = self.d
+        return [decode(d[o:o + width])
+                for o in range(at, at + count * width, width)]
+
+    def _ready(self):
+        self.ucas = open(self.ucas_path, "rb")
         self.paths = self.parse_directory_index(self.dir_raw) if self.dir_size else {}
 
     # -- filenames -----------------------------------------------------------
@@ -366,16 +372,20 @@ class Toc:
 
     # -- reading chunks ------------------------------------------------------
 
-    def read(self, index):
+    def read(self, index, most=None):
         """
-        Return the fully decompressed bytes of chunk `index`.
+        Return the fully decompressed bytes of chunk `index`, or only the first
+        `most` of them: a package's header is in its first block, and models
+        and pictures have megabytes behind it.
 
         A chunk can span several 64KB blocks, so we walk blocks forward from the
         chunk's starting block until we've collected its whole length.
         """
         offset, length = self.offlen[index]
+        if most is not None:
+            length = min(length, most)
         block = offset // self.block_size      # virtual offset -> block number
-        out = bytearray()
+        out = []
         remaining = length
 
         while remaining > 0:
@@ -383,15 +393,15 @@ class Toc:
             self.ucas.seek(pos)
             raw = self.ucas.read(csize)
             if method == 0:
-                out += raw[:usize]
+                out.append(raw[:usize])
             else:
                 # Fail naming the codec -- Oodle's own error would blame the DLL.
                 name = (self.methods[method] if method < len(self.methods)
                         else f"#{method}")
                 if name.lower() == "zlib":
-                    out += zlib.decompress(raw)[:usize]
+                    out.append(zlib.decompress(raw)[:usize])
                 elif name.lower() == "oodle":
-                    out += oodle_decompress(raw, usize)
+                    out.append(oodle_decompress(raw, usize))
                 else:
                     raise RuntimeError(
                         f"this container is compressed with {name!r}, which "
@@ -399,7 +409,9 @@ class Toc:
             remaining -= usize
             block += 1
 
-        return bytes(out[:length])
+        # Joined once: growing a buffer block by block copies it over and over,
+        # and took longer than the decompressing.
+        return b"".join(out)[:length]
 
     def raw_blocks(self, index):
         """
@@ -453,6 +465,58 @@ class Toc:
             if p == path:
                 return i
         raise KeyError(path)
+
+
+class _Rows:
+    """A table that decodes a row when it is looked at, and keeps none."""
+
+    def __init__(self, data, at, count, width, decode):
+        self.data, self.at, self.count = data, at, count
+        self.width, self.decode = width, decode
+
+    def __len__(self):
+        return self.count
+
+    def __getitem__(self, i):
+        if not 0 <= i < self.count:
+            raise IndexError(i)
+        o = self.at + i * self.width
+        return self.decode(self.data[o:o + self.width])
+
+
+class GameToc(Toc):
+    """
+    The same for one of the game's own containers, for looking a few things up.
+
+    Those have up to a million blocks, and read like a mod's they would take
+    2GB of memory between them. Here a row is decoded when it is asked for and
+    the file names when somebody wants them. And the .ucas is only open while
+    something is being read: a file that is held open cannot be updated by
+    Steam.
+    """
+
+    def _table(self, at, count, width, decode):
+        return _Rows(self.d, at, count, width, decode)
+
+    def _ready(self):
+        pass
+
+    @functools.cached_property
+    def paths(self):
+        found = self.parse_directory_index(self.dir_raw) if self.dir_size else {}
+        self.dirs = self.files = self.strings = None
+        return found
+
+    def read(self, index, most=None):
+        with open(self.ucas_path, "rb") as self.ucas:
+            return super().read(index, most)
+
+    def raw_blocks(self, index):
+        with open(self.ucas_path, "rb") as self.ucas:
+            return super().raw_blocks(index)
+
+    def close(self):
+        pass
 
 
 if __name__ == "__main__":

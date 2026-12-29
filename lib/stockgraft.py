@@ -39,7 +39,7 @@ BULK_CHUNKS = (3, 4)
 HEADER_CHUNK = 10
 
 _blobs = {}      # utoc -> (chunk count, raw chunk-id array)
-_tocs = {}       # utoc -> open Toc
+_tocs = {}       # utoc -> GameToc
 _headers = {}    # utoc -> (header bytes, info, {pid: store index}) or None
 
 
@@ -90,7 +90,7 @@ def _locate(wanted):
 def _toc(u):
     t = _tocs.get(u)
     if t is None:
-        t = _tocs[u] = iostore.Toc(u)
+        t = _tocs[u] = iostore.GameToc(u)
     return t
 
 
