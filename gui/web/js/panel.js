@@ -197,6 +197,8 @@ export class Panel {
     if (!t) {
       t = h('button', { class: 'tile', onclick: () => this.app.select(m.id) });
       t.dataset.id = m.id;
+      // Each stands at a place of its own in the stream.
+      t.style.setProperty('--drift', `${[...m.id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 101, 7)}%`);
       this.tiles.set(m.id, t);
     }
     const look = [m.stamp, m.state, m.title, m.who.join()].join('|');

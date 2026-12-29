@@ -27,7 +27,7 @@ import winreg
 from gui import settings
 from gui.server import Problem, Server
 
-NIGHT, INK, EDGE = "#04090b", "#ecf6f2", "#14312b"      # the page's own colours
+NIGHT, INK, EDGE = "#010e0b", "#edfaf2", "#0c3a2a"      # the page's own colours
 ICON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "app.ico")
 RUNTIME = "https://developer.microsoft.com/microsoft-edge/webview2/consumer/"
 
