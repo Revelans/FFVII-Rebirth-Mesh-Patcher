@@ -606,10 +606,6 @@ class Library:
         with self.lock:
             return self.entries.get(i)
 
-    def has_dresscode(self):
-        with self.lock:
-            return any(patch._is_dresscode(e.key) for e in self.entries.values())
-
 
 # ---------------------------------------------------------------------------
 # Dropped files

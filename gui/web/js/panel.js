@@ -102,8 +102,9 @@ export class Panel {
       say('patched', 'Everything is ready',
         `${plural(c.patched, 'mod')} with models, all made for game version ${old ? '1.004' : '1.005 and newer'}.`);
     }
-    const menu = !state.dresscode && [...this.app.mods.values()].some((m) => m.menu && m.source === 'mods');
-    if (menu) this.heroBox.append(h('div', { class: 'note' }, icon('warn'), h('span', {}, 'Dresscode is not installed. Without it, the costumes made for it have no menu.')));
+    const there = [...this.app.mods.values()].filter((m) => m.source === 'mods');
+    const menu = there.some((m) => m.kind === 'framework') || !there.some((m) => m.menu);
+    if (!menu) this.heroBox.append(h('div', { class: 'note' }, icon('warn'), h('span', {}, 'Dresscode is not installed. Without it, the costumes made for it have no menu.')));
     if (c.error) this.heroBox.append(h('div', { class: 'note' }, icon('warn'), h('span', {}, `${plural(c.error, 'mod')} could not be read. `, h('button', { class: 'link', onclick: () => this.pick('error') }, 'Show'))));
   }
 

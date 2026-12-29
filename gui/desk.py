@@ -113,7 +113,6 @@ class Desk:
             old_backups=o["old_backups"], calm=o["calm"], author=o["author"],
             places=[dict(game=g, file=f) for g, f in WHERE_TO_FIND],
             job=self.jobs.public(),
-            dresscode=self.library.has_dresscode(),
             native=self.window is not None,
             licences=os.path.isfile(settings.LICENCES))
 
