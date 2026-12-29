@@ -11,7 +11,7 @@ mod built against the old layout. The symptom depends on the mod:
   crash, but its textures and shading come out wrong.
 
 Same underlying cause, so the same fix: this rewrites the affected models into
-the format the current game expects. One command handles them all — costume mods
+the format the current game expects. One tool handles them all — costume mods
 and pak mods, anything containing a skeletal mesh. It is not a
 general-purpose mod fixer.
 
@@ -22,6 +22,24 @@ crashes. This patcher is for the costume and weapon mods that still need it.
 ---
 
 ## Quick start
+
+**On Windows, use the app.** There is nothing to install: download
+`FFVII-Rebirth-Mesh-Patcher-v….exe` (some sites carry it as a `.zip` — unpack
+it), put it in any folder and open it.
+
+1. It lists the mods in your game, shows each one in 3D and says which are
+   broken.
+2. Press **Fix all**. The originals are kept, and any fix can be undone.
+3. A mod you have not installed yet? Drop its folder or `.zip` on the window.
+
+The first time, it may tell you that one file is missing. That is the Oodle
+library, which can't be included, and the app offers to look for it on your
+computer. [Setup](#setup) lists games that have it.
+
+[More about the app](#the-app) is further down. The same work can be done from
+the command line, which is the way to go on Linux:
+
+### With Python
 
 1. **Install Python 3.9 or newer** from <https://www.python.org/downloads/>,
    ticking **"Add python.exe to PATH"** if the installer offers it. If
@@ -55,9 +73,46 @@ install.
 
 ---
 
+## The app
+
+| To do this | Use |
+|---|---|
+| Fix every mod that needs it | **Fix all**, at the top left |
+| Fix one, or put its original back | **Fix this mod** / **Undo the fix** |
+| Fix a mod before installing it | drop it on the window, then **Make a fixed copy** |
+| Have a pak mod replace another costume or weapon | **Use on another costume** |
+| Wear a Dresscode costume without Dresscode | **Wear it without Dresscode** |
+| Put a pak mod in the Dresscode menu | **Add to the Dresscode menu** |
+| Leave out a hat, a coat, a buckle | **Leave parts out** |
+| Play on game version 1.004 | choose it in the settings; mods are then converted back |
+
+Only the first two change an installed mod. The rest make a new copy and leave
+yours as it is. The copy goes beside the file you dropped or, for an installed
+mod, into `Documents\FFVII Rebirth Mesh Patcher` (the settings can change that).
+
+- **Looking around:** drag to turn the model, scroll to zoom. The arrow keys go
+  through the list, `[` and `]` through the models of one mod, and `F5` looks
+  for mods again.
+- **Coming from the command line?** Settings → **Used an earlier version?** Point
+  the app at that folder and it can undo what was fixed from there.
+- **Its own folder** is `%LOCALAPPDATA%\FFVII Rebirth Mesh Patcher`. It holds the
+  settings, the pictures and, in `backups\`, the originals of the mods it fixed.
+  Keep it for as long as you may want to undo something.
+- **"Windows protected your PC"** appears because the app isn't signed, so
+  Windows can't say who made it. **More info** → **Run anyway** starts it. If you
+  would rather not, the source does the same: `pip install -r
+  requirements-app.txt`, then `python app.py`.
+- **The app itself works offline** and sends nothing anywhere.
+- It needs Windows 10 or 11 and Microsoft's WebView2, which Windows 11 has. If it
+  is missing, the app says so and opens Microsoft's download page.
+
+---
+
 ## Setup
 
-There is normally nothing to configure. Run this in the tool's folder:
+The app finds everything below by itself and shows it in its settings. For the
+command line there is normally nothing to configure either. Run this in the
+tool's folder:
 
 ```
 python patch.py --list
@@ -113,6 +168,8 @@ Dragging the DLL onto the window pastes its path, and it is copied next to
 
 ## Linux
 
+The app is for Windows only so far; the command line runs on both.
+
 In order to run on Linux you need [linoodle](https://github.com/McSimp/linoodle),
 which is fetched at build time. Needs `cmake`, `g++`, and `git`.
 Build once:
@@ -132,7 +189,7 @@ Only Steam is found automatically on Linux. For anything else, point
 
 ---
 
-## Usage
+## Command line
 
 ### Drag and drop
 
@@ -551,9 +608,15 @@ separate companion mod; without it the costume loads but renders grey/checkered,
 and no mesh fix can correct that. `--list` flags known cases under **Missing
 required files** — otherwise check the mod page's Requirements section.
 
+**A virus scanner complains about the app**
+Programs packed into a single `.exe` this way are often flagged by mistake.
+The source is all here: run it with Python instead, or build the `.exe` yourself
+from the repository with `python devtools\mkexe.py`.
+
 **The game still crashes**
-Run `python patch.py --restore --all`, then report the problem including the
-output of `python patch.py --list --debug`.
+In the app, undo the fix on the mods you were wearing; on the command line, run
+`python patch.py --restore --all`. Then report the problem, including the output
+of `python patch.py --list --debug` if you can.
 
 ---
 
