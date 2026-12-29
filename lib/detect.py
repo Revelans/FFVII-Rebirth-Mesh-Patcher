@@ -126,6 +126,19 @@ def _looks_like_game(path):
     return os.path.isdir(os.path.join(path, "End", "Content", "Paks"))
 
 
+def game_around(path):
+    """The game folder that `path` is, or is somewhere inside of; else None."""
+    p = os.path.abspath(path)
+    for _ in range(8):
+        if _looks_like_game(p):
+            return p
+        parent = os.path.dirname(p)
+        if parent == p:
+            break
+        p = parent
+    return None
+
+
 def find_game(start=None):
     """
     Locate the FFVII Rebirth install.
@@ -134,16 +147,9 @@ def find_game(start=None):
     End\\Mods\\ or anywhere under the game folder, walking up finds it and no
     configuration is needed at all. Otherwise ask Steam.
     """
-    here = os.path.abspath(start or os.path.dirname(os.path.abspath(__file__)))
-    p = here
-    for _ in range(8):
-        if _looks_like_game(p):
-            return p
-        parent = os.path.dirname(p)
-        if parent == p:
-            break
-        p = parent
-
+    home = game_around(start or os.path.dirname(os.path.abspath(__file__)))
+    if home:
+        return home
     for lib in steam_libraries():
         cand = os.path.join(lib, "steamapps", "common", GAME_FOLDER_NAME)
         if _looks_like_game(cand):
@@ -336,6 +342,50 @@ def find_all_oodle(extra_dirs=()):
             seen.add(key)
             out.append(path)
     return out
+
+
+# Folders a game is never in: Windows itself, and what is too big to walk.
+_NOT_GAMES = {"windows", "windows.old", "programdata", "appdata", "node_modules",
+              "$recycle.bin", "system volume information", ".git"}
+
+
+def search_for_oodle(step, roots=None):
+    """
+    The first usable Oodle DLL anywhere on the disks, or None -- for when none of
+    the usual places has one. This walks everything, which can take minutes, so
+    `step(folder)` is called along the way and may raise to end it.
+
+    Only the versioned names count. Those are what games ship, and the name
+    alone says whether the file will do, so nothing is loaded to find out.
+    """
+    if roots is None:
+        roots = ["/home", "/mnt", "/media", "/run/media", "/opt"]
+        if os.name == "nt":
+            import ctypes
+            fixed = 3
+            roots = [f"{c}:\\" for c in "CDEFGHIJKLMNOPQRSTUVWXYZAB"
+                     if ctypes.windll.kernel32.GetDriveTypeW(f"{c}:\\") == fixed]
+    for root in roots:
+        # Nearest first: games sit a few folders deep, not at the bottom.
+        level = [root]
+        while level:
+            below = []
+            for n, folder in enumerate(level):
+                if n % 64 == 0:
+                    step(folder)
+                try:
+                    with os.scandir(folder) as entries:
+                        for e in entries:
+                            if e.is_dir(follow_symlinks=False):
+                                if e.name.lower() not in _NOT_GAMES:
+                                    below.append(e.path)
+                            elif (re.fullmatch(r"oo2core_\d+_win64\.dll", e.name,
+                                               re.I) and _oodle_version_ok(e.path)):
+                                return e.path
+                except OSError:
+                    continue
+            level = below
+    return None
 
 
 # Games known to ship a WORKING DLL loose, for the "could not find it" message.

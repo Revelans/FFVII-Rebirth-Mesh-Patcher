@@ -362,8 +362,10 @@ def _walk_vertex_buffers(data, sections_end):
             return None
         q += 4                                  # element size
         icount = u32(data, q); q += 4
+        index_at = q
         q += icount * dts                       # index data
 
+        pos_at = q + 16
         q += 16 + u32(data, q + 12) * u32(data, q + 8)   # PositionVertexBuffer
 
         q += 2                                  # StaticMeshVertexBuffer strip flags
@@ -386,7 +388,8 @@ def _walk_vertex_buffers(data, sections_end):
     except Exception:
         return None
 
-    return dict(size_at=size_at, n_tex=n_tex, n_verts=n_verts,
+    return dict(size_at=size_at, index_at=index_at, index_size=dts,
+                n_index=icount, pos_at=pos_at, n_tex=n_tex, n_verts=n_verts,
                 full_uv=full_uv, full_uv_off=full_uv_off,
                 high_tan=high_tan, high_tan_off=high_tan_off,
                 elem_off=elem_off, elem=elem, count=count, data=elem_off + 8,

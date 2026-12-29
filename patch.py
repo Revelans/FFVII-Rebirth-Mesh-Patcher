@@ -317,6 +317,16 @@ def _shown_as(toc, i, pkg=None):
     return pkgedit.package_name_of(pkg) if pkg else f"chunk {i}"
 
 
+def _may_hold_mesh(head):
+    """Whether the package that starts like this has to be read in full: it
+    holds a model, or its header does not fit in what was read."""
+    try:
+        return any(e["cls"] == skm.SKELETAL_MESH
+                   for e in zen.ZenPackage(head).exports)
+    except Exception:
+        return True
+
+
 def scan(utoc_path):
     """
     Report which packages in this container hold skeletal meshes, and whether
@@ -335,7 +345,10 @@ def scan(utoc_path):
     parsed = 0      # ...of those, how many parsed as a Zen package
     for i in _package_chunks(toc):
         try:
-            data = toc.read(i)
+            # Most packages are not a model, and their first block says so.
+            data = toc.read(i, toc.block_size)
+            if len(data) < toc.offlen[i][1] and _may_hold_mesh(data):
+                data = toc.read(i)
         except Exception as ex:
             # A read (decompress) failure is NOT the same as "no mesh here". If
             # the Oodle DLL is too old to decode this game, every chunk fails --
@@ -983,14 +996,12 @@ def _folder_menu(sources):
     return 0
 
 
-def _patch_copy(source):
-    """Patch a COPY into the "Patched Mods" wrapper. The .utoc/.ucas/.pak names
-    are kept exactly (the loader keys off them); loader mod FOLDERS are renamed
-    to match their .uplugin, which is what Dresscode keys off -- see
-    _fix_loader_names. A folder is copied whole, a zip extracted, then patched in
-    place with no backup (the untouched source is the backup); a lone .utoc goes
-    through --out. Returns an exit code."""
-    global _INTERACTED
+def _copy_to_wrapper(source):
+    """A copy of a dropped folder or archive inside the "Patched Mods" wrapper,
+    ready to be patched in place. The .utoc/.ucas/.pak names are kept exactly
+    (the loader keys off them); loader mod FOLDERS are renamed to match their
+    .uplugin, which is what Dresscode keys off -- see _fix_loader_names.
+    Returns the copy's folder, or raises RuntimeError saying why there is none."""
     src = os.path.abspath(source.rstrip("\\/"))
     wrapper = _wrapper_dir(source)
 
@@ -1013,26 +1024,34 @@ def _patch_copy(source):
             try:
                 drops.extract_archive(src, dst)
             except Exception as ex:
-                print(f"  Could not extract: {ex}")
-                _INTERACTED = True
-                return 0
+                raise RuntimeError(f"Could not extract: {ex}")
             drops.expand_archives(dst)
-        dst = _fix_loader_names(dst)
-        return main(["--path", dst, "--all", "--no-backup"])
-
-    if os.path.isfile(src):                     # a lone .utoc -- exact name kept
-        return main(["--path", src, "--out", wrapper, "--all"])
+        return _fix_loader_names(dst)
 
     dst = os.path.join(wrapper, os.path.basename(src))
     print(f"  Copying to {dst} ...")
     try:
         shutil.copytree(src, dst, dirs_exist_ok=True)
     except Exception as ex:
-        print(f"  Could not copy: {ex}")
+        raise RuntimeError(f"Could not copy: {ex}")
+    drops.expand_archives(dst)
+    return _fix_loader_names(dst)
+
+
+def _patch_copy(source):
+    """Patch a COPY into the "Patched Mods" wrapper. A folder is copied whole, a
+    zip extracted, then patched in place with no backup (the untouched source is
+    the backup); a lone .utoc goes through --out. Returns an exit code."""
+    global _INTERACTED
+    src = os.path.abspath(source.rstrip("\\/"))
+    if os.path.isfile(src) and not drops.is_archive(src):   # a lone .utoc
+        return main(["--path", src, "--out", _wrapper_dir(source), "--all"])
+    try:
+        dst = _copy_to_wrapper(source)
+    except RuntimeError as ex:
+        print(f"  {ex}")
         _INTERACTED = True
         return 0
-    drops.expand_archives(dst)
-    dst = _fix_loader_names(dst)
     return main(["--path", dst, "--all", "--no-backup"])
 
 

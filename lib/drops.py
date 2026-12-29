@@ -168,6 +168,14 @@ def _tar_exe():
     return _sh.which("tar")
 
 
+def _run_quietly(argv):
+    """Run a console tool and keep what it says. The app has no console of its
+    own, and without the flag Windows would open one for every archive."""
+    import subprocess
+    return subprocess.run(argv, capture_output=True, text=True,
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
 def archive_listing(src):
     """Every path inside `src`, read from its index without unpacking -- fast
     even on a multi-gigabyte archive. Empty if the index cannot be read; the
@@ -181,9 +189,8 @@ def archive_listing(src):
     tar = _tar_exe()
     if not tar:
         return []
-    import subprocess
     try:
-        r = subprocess.run([tar, "-tf", src], capture_output=True, text=True)
+        r = _run_quietly([tar, "-tf", src])
     except OSError:
         return []
     return r.stdout.splitlines() if r.returncode == 0 else []
@@ -255,10 +262,9 @@ def extract_archive(src, dst):
             return
         except Exception as ex:
             reasons.append(str(ex))
-    import subprocess
     for tool, argv in _archive_tools(src, dst):
         try:
-            r = subprocess.run(argv, capture_output=True, text=True)
+            r = _run_quietly(argv)
         except OSError as ex:
             reasons.append(str(ex))
             continue
