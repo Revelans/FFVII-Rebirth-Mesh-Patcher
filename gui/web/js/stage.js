@@ -10,8 +10,8 @@ import { RenderPass } from '../vendor/three/addons/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from '../vendor/three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from '../vendor/three/addons/postprocessing/OutputPass.js';
 import { floor } from './backdrop.js';
-import { studio, lamps } from './lighting.js';
-import { Lifestream, motes } from './lifestream.js';
+import { studio, lamps, lightStage, shimmer } from './lighting.js';
+import { Lifestream, currents, motes } from './lifestream.js';
 import { makeShared, highlight, prepare } from './materials.js';
 import { load } from './loader.js';
 import { stand } from './stance.js';
@@ -32,33 +32,27 @@ export class Stage {
     this.renderer = r;
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.toneMappingExposure = 1.06;
-    r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFShadowMap;
     r.info.autoReset = false;
 
     this.shared = makeShared();
     this.scene = new THREE.Scene();
     this.scene.environment = studio(r);
-    this.scene.environmentIntensity = 0.95;
     this.camera = new THREE.PerspectiveCamera(FOV, 1, 0.05, 60);
-    this.key = lamps(this.scene);
+    this.lights = lamps(this.scene);
     this.stream = new Lifestream();
     this.scene.background = this.stream.target.texture;
 
     this.turn = new THREE.Group();          // what the user spins
     this.mirror = new THREE.Group();        // the same model under the floor
     this.mirror.scale.y = -1;
+    this.turn.add(this.mirror);
     this.scene.add(this.turn);
     this.floor = floor(this.shared, this.stream.target.texture);
-    this.shade = new THREE.Mesh(new THREE.PlaneGeometry(6, 6),
-      new THREE.ShadowMaterial({ opacity: 0.4, depthWrite: false }));
-    this.shade.rotation.x = -Math.PI / 2;
-    this.shade.position.y = 0.001;
-    this.shade.receiveShadow = true;
-    this.shade.renderOrder = 1.5;
+    this.currents = currents(this.stream, this.floor.material.uniforms);
     this.motes = motes(this.stream);
     this.motes.renderOrder = 3;
-    this.scene.add(this.stream.front, this.floor, this.shade, this.motes);
+    this.scene.add(this.stream.front, this.floor, this.currents, this.motes);
 
     this.composer = new EffectComposer(r, new THREE.WebGLRenderTarget(4, 4, {
       type: THREE.HalfFloatType, samples: 4,
@@ -91,7 +85,7 @@ export class Stage {
     this.quality = 3;
     this.pacing = { times: [], time: 0, good: 0, wait: [4, 4, 4, 4], futile: 0, from: null };
     this.model = null;
-    this.calm = false;
+    this.configure(false, {});
     this.clock = new THREE.Clock();
     this.time = 0;
 
@@ -198,9 +192,39 @@ export class Stage {
   grade(quality) {
     this.quality = quality;
     this.pacing.good = 0;
-    this.mirror.visible = quality > 1;
-    this.bloom.enabled = quality > 0;
+    this.effects();
     this.resize();
+  }
+
+  configure(calm, effects) {
+    this.calm = calm;
+    this.options = calm ? {} : effects;
+    this.renderer.shadowMap.enabled = this.lights[0].castShadow = !!this.options.shadows;
+    this.scene.environmentIntensity = this.options.lighting ? 0.68 : 0.95;
+    lightStage(this.lights, this.options.lighting);
+    this.effects();
+  }
+
+  effects() {
+    const { options, quality, model } = this;
+    const u = this.floor.material.uniforms;
+    this.currents.visible = !!options.currents && quality > 0;
+    this.motes.visible = !this.calm;
+    this.bloom.enabled = !this.calm && quality > 0;
+    u.uWater.value = !!options.water && quality > 0;
+    u.uContact.value = !!options.contact && !!model?.info.person;
+    this.mirror.visible = !!options.water && quality > 1;
+    if (this.mirror.visible && model && !model.twin) {
+      const twin = model.group.clone(false);
+      for (const part of model.meshes) {
+        const copy = part.clone();
+        copy.castShadow = copy.receiveShadow = false;
+        if (copy.renderOrder) copy.renderOrder = 0.5;
+        twin.add(copy);
+      }
+      this.mirror.add(twin);
+      model.twin = twin;
+    }
   }
 
   // --- animation helpers ----------------------------------------------------
@@ -320,17 +344,15 @@ export class Stage {
     this.tween(1.4, (t) => { uSize.value = was + (ring - was) * t; });
     shared.uReveal.value = 0;
     this.turn.add(g);
-    if (this.quality > 1 && !this.calm) {
-      const twin = g.clone();
-      twin.traverse((o) => {
-        if (!o.isMesh) return;
-        o.castShadow = o.receiveShadow = false;
-        if (o.renderOrder) o.renderOrder = 0.5;
-      });
-      this.mirror.add(twin);
-      this.turn.add(this.mirror);
-      model.twin = twin;
+    if (model.info.person) {
+      const { marks } = model.info, { x, z } = g.position;
+      const feet = this.floor.material.uniforms.uFeet.value;
+      for (const [i, side] of ['left', 'right'].entries()) {
+        const foot = marks[side + 'Foot'], toe = marks[side + 'Toe'];
+        feet[i].set(foot[0] + x, foot[2] + z, toe[0] + x, toe[2] + z);
+      }
     }
+    this.effects();
     // The camera glides over from where it was, however large the last one was.
     const { away, look, goal } = this;
     this.view('full', true);
@@ -552,7 +574,8 @@ export class Stage {
     const far = this.camera.getWorldDirection(new THREE.Vector3()).setY(0).normalize().multiplyScalar(500);
     far.add(this.camera.position).setY(0).project(this.camera);
     this.floor.material.uniforms.uHorizon.value = far.y * 0.5 + 0.5;
-    this.shade.material.opacity = 0.4 * shared.uReveal.value;
+    this.floor.material.uniforms.uYaw.value = this.turn.rotation.y;
+    if (this.options.lighting) shimmer(this.lights, this.flow, this.stir);
     this.renderer.info.reset();
     this.stream.render(this.renderer, dt, this.flow, this.stir);
     this.composer.render(dt);

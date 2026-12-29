@@ -7,9 +7,23 @@ const soft = (text, fn) => h('button', { class: 'soft', onclick: fn }, text);
 export function settings(app) {
   const fill = () => {
     const s = app.state;
-    const set = async (change) => { const got = await app.act('settings', change); if (got) { app.setState(got); fill(); } };
+    const body = app.sheet.body;
+    const set = async (change) => {
+      const got = await app.act('settings', change);
+      if (got) app.setState(got);
+      if (body !== app.sheet.body) return;
+      const focus = body.querySelector('[role=switch]:focus')?.getAttribute('aria-label');
+      fill();
+      if (focus) body.querySelector(`[aria-label="${focus}"]`)?.focus({ preventScroll: true });
+    };
     const ask = async (what) => { await app.choose(what); fill(); };
     const version = (old, text) => h('button', { class: s.old_game === old ? 'on' : '', onclick: () => set({ old_game: old }) }, text);
+    const calm = document.body.classList.contains('calm');
+    const effect = (key, title, hint) => {
+      const button = toggle(title, s.effects[key], (on) => set({ [key]: on }));
+      button.disabled = calm;
+      return row(title, hint, button);
+    };
     swap(app.sheet.body,
       h('h4', {}, 'Your game'),
       h('div', { class: 'either' }, version(false, '1.005 or newer'), version(true, '1.004')),
@@ -20,8 +34,18 @@ export function settings(app) {
       row('Originals are kept in', path(s.backups), soft('Open', () => app.act('open', { what: 'backups' }))),
       s.old_backups.map((d) => row('Also looks for originals in', path(d), soft('Forget', () => set({ forget_backup: d })))),
       row('Used an earlier version?', 'Point the app at its folder and it can undo what that one fixed.', soft('Add', () => ask('backup'))),
+      h('h4', {}, 'Stage'),
+      row('Fewer effects', app.stage.none ? 'Reduce window animations.' : 'Pause motion and skip the effects below. Your choices are saved.',
+        toggle('Fewer effects', s.calm, (on) => set({ calm: on }))),
+      !app.stage.none && [
+        !s.calm && calm && h('p', { class: 'setup' }, 'Your system has reduced motion on. Stage effects are paused.'),
+        effect('currents', 'Lifestream currents', 'Strands of light rise from the ring.'),
+        effect('water', 'Living water', 'Ripples and reflections beneath the model.'),
+        effect('lighting', 'Lifestream lighting', 'A warm key light and shifting green highlights.'),
+        effect('shadows', 'Model shadows', 'Hair and clothing cast shadows on the model.'),
+        effect('contact', 'Ground shadow', 'Soft shade where the feet meet the water.'),
+      ],
       h('h4', {}, 'Window'),
-      row('Fewer effects', 'For a slower computer, or if you like it calm.', toggle('Fewer effects', s.calm, (on) => set({ calm: on }))),
       row('Look for mods again', 'After adding or removing mods. F5 does the same.', soft('Refresh', () => app.act('refresh'))),
       h('p', { class: 'setup version' }, `Version: ${s.version}`,
         s.licences && [' · ', h('button', { class: 'link', onclick: () => app.act('open', { what: 'licences' }) }, 'Licences')]));

@@ -193,7 +193,9 @@ def relaxed(names, parents, poses):
     posed = _world(local, parents, turns, lids)
     marks = {k: posed[at[b]][:3, 3] for k, b in
              (("head", "C_Head_a"), ("hips", "C_Hip_a"),
-              ("chest", "C_Spine_d")) if b in at}
+              ("chest", "C_Spine_d"), ("leftFoot", "L_Foot_a"),
+              ("leftToe", "L_Toe_a"), ("rightFoot", "R_Foot_a"),
+              ("rightToe", "R_Toe_a")) if b in at}
     marks["ahead"] = ahead
     return (posed @ np.linalg.inv(bind))[:, :3, :4], marks
 

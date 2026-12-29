@@ -60,6 +60,7 @@ const MOVE_HEAD = /* glsl */`
   #include <common>
   attribute vec4 alive;            // drift, rise, swell -- see pose.py -- and shade
   uniform float uTime, uLife;
+  varying float vBeyondPool;
   varying vec3 vPlace;
   varying float vShade;
   #ifdef HAS_FINE
@@ -80,6 +81,12 @@ const MOVE = /* glsl */`
   }
   vPlace = transformed;
   vShade = alive.w;
+  vBeyondPool = -1.0;
+  if (determinant(mat3(modelMatrix)) < 0.0) {
+    vec3 below = (modelMatrix * vec4(transformed, 1.0)).xyz;
+    vec2 surface = mix(below.xz, cameraPosition.xz, -below.y / max(0.001, cameraPosition.y - below.y));
+    vBeyondPool = length(surface) - 1.0;
+  }
   #ifdef HAS_FINE
     vFine = uv2;
   #endif`;
@@ -88,6 +95,7 @@ const REVEAL_HEAD = /* glsl */`
   #include <common>
   uniform float uReveal, uLow, uHigh, uScan, uScanOn, uFlash;
   uniform vec3 uGlow;
+  varying float vBeyondPool;
   varying vec3 vPlace;
   varying float vShade;
   ${NOISE}`;
@@ -116,6 +124,7 @@ const OWN = /* glsl */`
 
 const REVEAL = /* glsl */`
   #include <clipping_planes_fragment>
+  if (vBeyondPool > 0.0) discard;
   float ahead = -1.0;
   if (uReveal < 0.999) {
     float front = mix(uLow - 0.05, uHigh + 0.30, uReveal);
@@ -253,7 +262,7 @@ let anyTexture = null;
 export async function prepare(renderer, model, camera, scene, into = null) {
   const shadows = new THREE.Group();
   for (const m of model.meshes) {
-    if (m.castShadow) shadows.add(new THREE.Mesh(m.geometry, m.customDepthMaterial));
+    if (renderer.shadowMap.enabled && m.castShadow) shadows.add(new THREE.Mesh(m.geometry, m.customDepthMaterial));
   }
   anyTexture ||= new THREE.WebGLRenderTarget(1, 1);
   renderer.setRenderTarget(into);

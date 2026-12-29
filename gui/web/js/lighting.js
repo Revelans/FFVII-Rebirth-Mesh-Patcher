@@ -34,25 +34,49 @@ const LAMPS = [
   [0xc4ffe9, 1.00, [-0.78, 0.42, -0.62]],
   [0xffe9d2, 1.15, [0.80, 0.50, -0.50]],
 ];
+const RIVER = [
+  [0xffead6, 3.25, [-0.76, 0.54, 0.62]],
+  [0xb9dcff, 0.40, [0.86, 0.05, 0.62]],
+  [0x76ffbb, 2.15, [-0.72, 0.30, -1.03]],
+  [0xa5fff0, 2.45, [0.70, 0.33, -1.12]],
+];
 const REACH = 1.35, NEAR = 0.5, FAR = 7.5;
 
-export function lamps(scene, { shadows = 2048 } = {}) {
-  const [key] = LAMPS.map(([colour, power, from]) => {
-    const l = new THREE.DirectionalLight(colour, power);
-    l.target.position.set(0, 0.95, 0);
+export function lightStage(lights, river) {
+  const setup = river ? RIVER : LAMPS;
+  lights.forEach((l, i) => {
+    const [colour, power, from] = setup[i];
+    l.color.set(colour);
+    l.intensity = power;
     l.position.set(...from).normalize().multiplyScalar(4).add(l.target.position);
+  });
+  const shadow = lights[0].shadow;
+  shadow.bias = river ? -0.00014 : -0.0003;
+  shadow.normalBias = river ? 0.002 : 0.004;
+  shadow.radius = river ? 0.56 : 0.42;
+}
+
+export function shimmer(lights, flow, stir) {
+  const wave = Math.sin(flow * 0.32) * 0.65;
+  lights[2].intensity = RIVER[2][1] + wave + stir;
+  lights[3].intensity = RIVER[3][1] - wave + stir;
+}
+
+export function lamps(scene, { shadows = 2048 } = {}) {
+  const lights = LAMPS.map(() => {
+    const l = new THREE.DirectionalLight();
+    l.target.position.set(0, 0.95, 0);
     scene.add(l, l.target);
     return l;
   });
+  const [key] = lights;
   if (shadows) {
     key.castShadow = true;
     key.shadow.mapSize.set(shadows, shadows);
     Object.assign(key.shadow.camera, { left: -REACH, right: REACH, top: REACH, bottom: -REACH, near: NEAR, far: FAR });
-    key.shadow.bias = -0.0003;
-    key.shadow.normalBias = 0.004;
-    key.shadow.radius = 5;
   }
-  return key;
+  lightStage(lights, false);
+  return lights;
 }
 
 const COMMON = /* glsl */`
@@ -75,7 +99,7 @@ const COMMON = /* glsl */`
       float at = float(i) + start, a = at * 2.39996;
       return sqrt(at / n) * vec2(cos(a), sin(a));
     }
-    float softShadow(sampler2D map, vec4 coord, float bias, float slope) {
+    float softShadow(sampler2D map, vec4 coord, float bias, float spread, float slope) {
       const float WIDE = ${(2 * REACH).toFixed(2)}, DEEP = ${(FAR - NEAR).toFixed(2)}, SEARCH = 0.026;
       vec3 at = coord.xyz / coord.w;
       if (at.z > 1.0 || any(lessThan(at.xy, vec2(0.0))) || any(greaterThan(at.xy, vec2(1.0)))) return 1.0;
@@ -89,7 +113,7 @@ const COMMON = /* glsl */`
         sum += d * blocks; hits += blocks;
       }
       if (hits < 0.5) return 1.0;
-      float r = clamp((z - sum / hits) * DEEP * 0.42, 0.0022, SEARCH);
+      float r = clamp((z - sum / hits) * DEEP * spread, 0.0022, SEARCH);
       float lit = 0.0;
       for (int i = 0; i < 40; i++) {
         vec2 o = around(i, 40.0, start);
@@ -106,7 +130,8 @@ const LIGHTS = THREE.ShaderChunk.lights_fragment_begin
     {
       float facing = dot(normalize(vNormal), directLight.direction);
       keyLit = receiveShadow ? softShadow(directionalShadowMap[ i ], vDirectionalShadowCoord[ i ],
-        directionalLightShadow.shadowBias, sqrt(max(0.0, 1.0 - facing * facing)) / max(abs(facing), 0.05)) : 1.0;
+        directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius,
+        sqrt(max(0.0, 1.0 - facing * facing)) / max(abs(facing), 0.05)) : 1.0;
     }`);
 
 const OPEN = /* glsl */`

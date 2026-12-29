@@ -31,6 +31,8 @@ FROZEN = bool(getattr(sys, "frozen", False))
 LICENCES = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                         "licenses.txt")
 
+STAGE_EFFECTS = ("currents", "water", "lighting", "shadows", "contact")
+
 DEFAULTS = dict(
     game_dir="",            # "" means: find it
     oodle_dll="",
@@ -38,6 +40,7 @@ DEFAULTS = dict(
     out_dir="",             # where converted copies of installed mods go
     old_backups=[],         # backup folders of an earlier copy of the tool
     calm=False,             # fewer effects
+    **dict.fromkeys(STAGE_EFFECTS, True),
     author="",              # who the last Dresscode mod was made by
     window=[],              # where it was: x, y, width, height, maximized
 )

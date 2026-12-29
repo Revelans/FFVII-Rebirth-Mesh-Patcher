@@ -80,7 +80,7 @@ class App {
     this.count();
     const calm = state.calm || matchMedia('(prefers-reduced-motion: reduce)').matches;
     document.body.classList.toggle('calm', calm);
-    this.stage.calm = calm;
+    this.stage.configure(calm, state.effects);
     this.panel.hero();
     if (this.at) this.detail.show();
   }

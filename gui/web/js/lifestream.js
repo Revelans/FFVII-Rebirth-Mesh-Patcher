@@ -133,7 +133,7 @@ function weave(roll) {
   return { seeds, traits, fine, count: seeds.length / 4 };
 }
 
-function strips({ seeds, traits, fine, count }, steps = 120) {
+function strips({ seeds, traits, count }, steps = 120) {
   const g = new THREE.InstancedBufferGeometry(), at = [], index = [];
   for (let i = 0; i <= steps; i++) {
     at.push(i / steps, -1, i / steps, 1);
@@ -145,11 +145,7 @@ function strips({ seeds, traits, fine, count }, steps = 120) {
   g.setAttribute('seed', new THREE.InstancedBufferAttribute(new Float32Array(seeds), 4));
   g.setAttribute('trait', new THREE.InstancedBufferAttribute(new Float32Array(traits), 4));
   g.instanceCount = count;
-  const few = new THREE.InstancedBufferGeometry();        // the same without the veils
-  few.index = g.index;
-  few.attributes = g.attributes;
-  few.instanceCount = fine;
-  return [g, few];
+  return g;
 }
 
 export class Lifestream {
@@ -161,7 +157,11 @@ export class Lifestream {
       uPanes: { value: [new THREE.Vector4(), new THREE.Vector4()] }, uPaneOn: { value: new THREE.Vector2() },
     };
     this.panes = [0, 0];                    // how much of a panel is in place
-    const roll = dice(7), threads = weave(roll), [cloth, lines] = strips(threads);
+    const roll = dice(7), threads = weave(roll), cloth = strips(threads);
+    const lines = new THREE.InstancedBufferGeometry();
+    lines.index = cloth.index;
+    lines.attributes = cloth.attributes;
+    lines.instanceCount = threads.fine;
 
     // The night, and the glow of the threads in it: the same threads, only as
     // wide as a blur would make them. Soft enough to be drawn small.
@@ -361,4 +361,67 @@ export function motes(stream, count = 170, guests = 130) {
   }));
   points.frustumCulled = false;
   return points;
+}
+
+export function currents(stream, { uSize, uReveal, uPulse }) {
+  const roll = dice(23), seeds = [], traits = [], count = 40;
+  for (let i = 0; i < count; i++) {
+    const halo = i % 5 === 0;
+    seeds.push(roll(), roll(), roll(), roll());
+    traits.push(i % 2 ? 1 : -1, halo ? 0.036 : 0.0016 + roll() * 0.003,
+      halo ? 0.038 : 0.10 + roll() ** 2 * 0.43, roll() * 6.2832);
+  }
+  const g = strips({ seeds, traits, count }, 96);
+  const mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({
+    ...additive, forceSinglePass: true,
+    uniforms: { ...stream.uniforms, uSize, uReveal, uPulse },
+    vertexShader: /* glsl */`
+      attribute vec2 at;
+      attribute vec4 seed, trait;
+      uniform float uFlow, uSize, uPixel, uReveal, uPulse, uStir;
+      varying float vSide;
+      varying vec3 vColor;
+      varying vec2 vUv;
+      ${FADE}
+      vec3 curl(float t) {
+        float p = trait.x * 2.1 + uFlow * 0.18;
+        float wave = sin(8.0 * t - p + trait.w);
+        float a = 1.20 - 3.8 * t + 0.40 * sin(t * 7.0 + p) + 0.17 * wave * t;
+        float r = uSize + t * (0.87 + 0.30 * sin(6.0 * t + p) + 0.18 * wave);
+        float y = t * t * (1.95 + 0.60 * sin(p) + 0.42 * seed.y) + 0.12 * t * (1.0 + wave);
+        return vec3(trait.x * cos(a) * r, 0.008 + y, sin(a) * r);
+      }
+      void main() {
+        float t = at.x;
+        vec3 pos = curl(t);
+        vec4 mv = modelViewMatrix * vec4(pos, 1.0);
+        vec3 dir = mat3(modelViewMatrix) * (curl(t + 0.003) - pos);
+        vec2 tangent = dir.xy * (-mv.z) + mv.xy * dir.z;
+        float tip = fract(seed.w + uFlow * (0.065 + 0.035 * seed.z)) - t;
+        float spark = exp(-tip * tip * 8500.0) * step(trait.y, 0.01) * seed.x;
+        float width = max(trait.y, -mv.z * uPixel * 0.32) + 0.004 * spark;
+        vSide = at.y * EDGE;
+        mv.xy += normalize(vec2(-tangent.y, tangent.x)) * width * vSide;
+        gl_Position = projectionMatrix * mv;
+        vUv = gl_Position.xy / gl_Position.w * 0.5 + 0.5;
+        float light = 0.5 + 0.5 * cos(13.0 * t - uFlow * (0.90 + seed.z * 0.14) + trait.x * 2.4);
+        float flash = 4.0 * uPulse * (1.0 - uPulse) * exp(-55.0 * (t - uPulse) * (t - uPulse));
+        float gain = smoothstep(0.0, 0.12, t) * (1.0 - smoothstep(0.47, 1.0, t));
+        gain *= smoothstep(0.24, 0.55, abs(pos.x)) * smoothstep(0.5, 2.9, -mv.z);
+        gain *= 0.72 + 0.28 * uReveal + 0.5 * uStir;
+        vec3 tint = mix(${rgb(LIGHT.deep)}, ${rgb(LIGHT.leaf)}, seed.x);
+        tint = mix(tint, ${rgb(LIGHT.spark)}, 0.6 * pow(light, 14.0) * seed.w);
+        vColor = gain * (tint * trait.z * trait.y / width * (0.21 + light * light + flash)
+                       + ${rgb(LIGHT.spark)} * spark * (0.34 + 0.75 * seed.w));
+      }`,
+    fragmentShader: /* glsl */`
+      varying float vSide;
+      varying vec3 vColor;
+      varying vec2 vUv;
+      ${FADE} ${GLASS}
+      void main() { gl_FragColor = vec4(vColor * fade(vSide) * clear(vUv), 0.0); }`,
+  }));
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 2;
+  return mesh;
 }

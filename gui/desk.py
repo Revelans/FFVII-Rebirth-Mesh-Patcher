@@ -111,22 +111,25 @@ class Desk:
             can_read=bool(config.OODLE_DLL), old_game=o["old_game"],
             out_dir=settings.out_dir(o), backups=patch.BACKUP_DIR,
             old_backups=o["old_backups"], calm=o["calm"], author=o["author"],
+            effects={k: o[k] for k in settings.STAGE_EFFECTS},
             places=[dict(game=g, file=f) for g, f in WHERE_TO_FIND],
             job=self.jobs.public(),
             native=self.window is not None,
             licences=os.path.isfile(settings.LICENCES))
 
     def do_settings(self, args):
-        changes = {k: v for k, v in args.items() if k in ("old_game", "calm")}
+        display = {"calm", *settings.STAGE_EFFECTS}
+        changes = {k: v for k, v in args.items() if k == "old_game" or k in display}
         if "forget_backup" in args:
             changes["old_backups"] = [d for d in self.options["old_backups"]
                                       if d != args["forget_backup"]]
         if args.get("default") in ("game_dir", "oodle_dll", "out_dir"):
             changes[args["default"]] = ""
-        if set(changes) - {"calm"}:
+        rearrange = bool(changes.keys() - display)
+        if rearrange:
             self.idle(settle=True)
         self.options.update(changes)
-        if set(changes) - {"calm"}:
+        if rearrange:
             self.rearrange()
         return self.do_state()
 

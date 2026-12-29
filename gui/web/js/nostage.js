@@ -13,6 +13,8 @@ export class NoStage {
 
   clear() {}
 
+  configure() {}
+
   view() {}
 
   scan() {}
