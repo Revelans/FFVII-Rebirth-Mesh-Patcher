@@ -6,7 +6,7 @@
 import * as THREE from '../vendor/three/three.module.min.js';
 import { load } from './loader.js';
 import { makeShared, prepare } from './materials.js';
-import { studio, lamps } from './backdrop.js';
+import { studio, lamps } from './lighting.js';
 import { stand, bust } from './stance.js';
 
 const FOV = 20;

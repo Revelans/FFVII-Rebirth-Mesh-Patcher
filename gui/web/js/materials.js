@@ -9,6 +9,7 @@
 // cloth that drift, and the light it is drawn in with when it first appears.
 
 import * as THREE from '../vendor/three/three.module.min.js';
+import { light } from './lighting.js';
 
 // The greens of the Lifestream, measured in the remake's own pictures: emerald
 // where it flows, leaf green where it gathers, nearly white in its heart, all
@@ -57,9 +58,14 @@ const NOISE = /* glsl */`
 
 const MOVE_HEAD = /* glsl */`
   #include <common>
-  attribute vec4 alive;            // drift, rise, swell -- see pose.py
+  attribute vec4 alive;            // drift, rise, swell -- see pose.py -- and shade
   uniform float uTime, uLife;
-  varying vec3 vPlace;`;
+  varying vec3 vPlace;
+  varying float vShade;
+  #ifdef HAS_FINE
+    attribute vec2 uv2;
+    varying vec2 vFine;
+  #endif`;
 
 const MOVE = /* glsl */`
   #include <begin_vertex>
@@ -72,14 +78,41 @@ const MOVE = /* glsl */`
     transformed.x += drift * 0.015 * sin(uTime * 0.92 + phase);
     transformed.z += drift * 0.019 * sin(uTime * 0.71 + phase * 1.4 + 1.7);
   }
-  vPlace = transformed;`;
+  vPlace = transformed;
+  vShade = alive.w;
+  #ifdef HAS_FINE
+    vFine = uv2;
+  #endif`;
 
 const REVEAL_HEAD = /* glsl */`
   #include <common>
   uniform float uReveal, uLow, uHigh, uScan, uScanOn, uFlash;
   uniform vec3 uGlow;
   varying vec3 vPlace;
+  varying float vShade;
   ${NOISE}`;
+
+const OWN = /* glsl */`
+  #ifdef HAS_FINE
+    varying vec2 vFine;
+    uniform sampler2D uFine, uDetail;
+  #endif
+  #ifdef HAS_OCCLUSION
+    uniform sampler2D uOcclusion;
+  #endif
+  #ifdef HAS_PORES
+    uniform sampler2D uPores;
+  #endif
+  #ifdef HAS_BENT
+    uniform sampler2D uBent;
+  #endif
+  #ifdef HAS_WHITE
+    uniform sampler2D uWhite;
+  #endif
+  #ifdef HAS_HEAD
+    uniform vec3 uHead;
+    uniform mat3 normalMatrix;
+  #endif`;
 
 const REVEAL = /* glsl */`
   #include <clipping_planes_fragment>
@@ -103,7 +136,35 @@ const GLOW = /* glsl */`
       + exp(-abs(s) * 8.0) * 0.16);
   }`;
 
+// Layers of hair cover the same samples of a pixel. Without the boost, what is
+// behind the head shows through.
+const CUT = ['#include <alphatest_fragment>', `
+  #ifdef USE_ALPHATEST
+  {
+    vec2 size = vec2(textureSize(alphaMap, 0)), dx = dFdx(vAlphaMapUv) * size, dy = dFdy(vAlphaMapUv) * size;
+    float a = diffuseColor.a, level = max(0.0, 0.5 * log2(max(dot(dx, dx), dot(dy, dy))));
+    #ifdef STRANDS
+      a = min(1.0, a * (1.0 + STRANDS * level));
+    #else
+      a *= 1.0 + 0.25 * level;
+      #ifdef ALPHA_TO_COVERAGE
+        a = clamp((a - alphaTest) / max(fwidth(a), 0.0001) + 0.5, 0.0, 1.0);
+      #else
+        a = step(alphaTest, a);
+      #endif
+    #endif
+    if (a < 0.02) discard;
+    diffuseColor.a = a;
+  }
+  #endif`];
+
+const ALPHA = ['#include <alphamap_fragment>', `
+  #ifdef USE_ALPHAMAP
+    diffuseColor.a *= texture2D(alphaMap, vAlphaMapUv).r;
+  #endif`];
+
 const CHUNKS = [
+  CUT,
   ['#include <roughnessmap_fragment>', `
     float roughnessFactor = roughness;
     #ifdef USE_ROUGHNESSMAP
@@ -115,45 +176,19 @@ const CHUNKS = [
     #ifdef USE_METALNESSMAP
       metalnessFactor *= texture2D(metalnessMap, vMetalnessMapUv).r;
     #endif`],
-  ['#include <alphamap_fragment>', `
-    #ifdef USE_ALPHAMAP
-      diffuseColor.a *= texture2D(alphaMap, vAlphaMapUv).r;
-    #endif`],
+  ALPHA,
   // Two channels in, three out. The map's Y already points the way V does.
   ['#include <normal_fragment_maps>', `
     #ifdef USE_NORMALMAP_TANGENTSPACE
       vec3 mapN = vec3(texture2D(normalMap, vNormalMapUv).xy * 2.0 - 1.0, 0.0);
+      #ifdef HAS_FINE
+        mapN.xy += (texture2D(uFine, vFine).xy * 2.0 - 1.0) * texture2D(uDetail, vNormalMapUv).r * HAS_FINE;
+      #endif
       mapN.z = sqrt(max(0.0, 1.0 - dot(mapN.xy, mapN.xy)));
       mapN.xy *= normalScale;
       normal = normalize(tbn * mapN);
     #endif`],
 ];
-
-// Light that has travelled a little way under the skin comes back red, most
-// of all where the surface turns away from the eye.
-const SKIN = /* glsl */`
-  {
-    float away = 1.0 - saturate(dot(normalize(normal), normalize(vViewPosition)));
-    float lum = dot(reflectedLight.indirectDiffuse + reflectedLight.directDiffuse, vec3(0.33));
-    outgoingLight += diffuseColor.rgb * vec3(1.0, 0.33, 0.22) * pow(away, 2.4) * lum * 0.55;
-  }`;
-
-// The iris is painted across a whole picture of its own and sits in the middle
-// of the eyeball; its size was measured from where the cornea bulges.
-const EYE = /* glsl */`
-  #ifdef USE_MAP
-  {
-    const float IRIS = 0.225;
-    vec2 c = vMapUv - 0.5;
-    float r = length(c);
-    vec3 iris = texture2D(map, 0.5 + c * (0.5 / IRIS)).rgb;
-    vec3 white = texture2D(uWhite, vMapUv).rgb * vec3(0.86, 0.88, 0.90);
-    float on = smoothstep(IRIS * 1.03, IRIS * 0.90, r);
-    iris *= 1.35 * (1.0 - 0.78 * smoothstep(IRIS * 0.62, IRIS, r));
-    diffuseColor.rgb = mix(white, iris, on);
-    eyeGlow = iris * on * 0.07;
-  }
-  #endif`;
 
 const RIM = /* glsl */`
   if (uFlash > 0.0) {
@@ -161,31 +196,26 @@ const RIM = /* glsl */`
     outgoingLight += uGlow * uFlash * (pow(away, 2.0) * 2.4 + 0.05);
   }`;
 
-export function tailor(material, shared, { skin = false, white = null } = {}) {
+export function tailor(material, shared, { kind = 'plain', own = {} } = {}) {
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, shared);
-    if (white) shader.uniforms.uWhite = { value: white };
+    for (const [name, value] of Object.entries(own)) shader.uniforms[name] = { value };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', MOVE_HEAD)
       .replace('#include <begin_vertex>', MOVE);
-    let f = shader.fragmentShader
-      .replace('#include <common>', REVEAL_HEAD)
+    let f = light(shader.fragmentShader, kind)
+      .replace('#include <common>', `${REVEAL_HEAD}\n${OWN}`)
       .replace('#include <clipping_planes_fragment>', REVEAL)
       .replace('#include <emissivemap_fragment>', GLOW);
     for (const [from, to] of CHUNKS) f = f.replace(from, to);
-    if (white) {
-      f = f.replace('varying vec3 vPlace;', 'varying vec3 vPlace;\nuniform sampler2D uWhite;')
-        .replace('#include <map_fragment>', `vec3 eyeGlow = vec3(0.0);\n${EYE}`)
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += eyeGlow;');
-    }
     f = f.replace('#include <opaque_fragment>',
-      `${RIM}${skin ? SKIN : ''}
+      `${RIM}
       // One impossible pixel would bloom into a bright square.
       outgoingLight = min(max(outgoingLight, vec3(0.0)), vec3(14.0));
       #include <opaque_fragment>`);
     shader.fragmentShader = f;
   };
-  material.customProgramCacheKey = () => (skin ? 'game-skin' : white ? 'game-eye' : 'game');
+  material.customProgramCacheKey = () => `game-${kind}`;
   return material;
 }
 
@@ -205,7 +235,8 @@ export function shadowOf(material, shared) {
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', REVEAL_HEAD)
       .replace('#include <clipping_planes_fragment>', REVEAL)
-      .replace(...CHUNKS[2]);
+      .replace(...ALPHA)
+      .replace(...CUT);
   };
   depth.customProgramCacheKey = () => 'game-depth';
   return depth;
@@ -253,55 +284,67 @@ export function highlight(shared) {
   return m;
 }
 
-export function surface(spec, maps, shared) {
+export function surface(spec, maps, shared, { paired = false, fine = false, head = null } = {}) {
   const { kind } = spec;
   const m = new THREE.MeshPhysicalMaterial({
-    side: THREE.DoubleSide,
-    map: maps.color || null,
+    side: paired ? THREE.FrontSide : THREE.DoubleSide,
+    map: maps.color || maps.iris || null,
     normalMap: maps.normal || null,
     roughnessMap: maps.roughness || null,
     metalnessMap: maps.metallic || null,
-    aoMap: maps.occlusion || null,
+    aoMap: maps.wide || maps.occlusion || null,
     alphaMap: maps.coverage || maps.opacity || null,
     emissiveMap: maps.emissive || null,
     roughness: maps.roughness ? 1 : 0.55,
     metalness: maps.metallic ? 1 : 0,
   });
+  const own = {}, has = (name, much = '') => { m.defines[name] = much; };
   if (maps.emissive) { m.emissive.setScalar(1); m.emissiveIntensity = 1.6; }
   if (maps.coverage) {
     m.alphaTest = 0.42;
     m.alphaToCoverage = true;
+    if (kind === 'hair' || kind === 'brow') has('STRANDS', kind === 'hair' ? '0.25' : '0.0');
   } else if (maps.opacity) {
     m.transparent = true;
     m.depthWrite = false;
   }
-  if (!maps.color) m.color.set(kind === 'plain' ? 0x8d9a9c : 0xb9c2c4);
+  if (!m.map) m.color.set(kind === 'plain' ? 0x8d9a9c : 0xb9c2c4);
+
+  if (maps.wide && maps.occlusion && m.map) { own.uOcclusion = maps.occlusion; has('HAS_OCCLUSION'); }
+  if (fine && maps.fine && maps.detail && m.normalMap) {
+    Object.assign(own, { uFine: maps.fine, uDetail: maps.detail });
+    has('HAS_FINE', kind === 'skin' ? '0.42' : '0.70');
+  }
 
   if (kind === 'skin') {
-    m.specularIntensity = 0.62;
+    m.specularIntensity = 0.70;
     if (!maps.roughness) m.roughness = 0.5;
+    if (maps.pores && m.map) { own.uPores = maps.pores; has('HAS_PORES'); }
   } else if (kind === 'hair') {
     m.roughness = maps.roughness ? 0.92 : 0.45;
     m.metalness = 0;
     m.metalnessMap = null;
-    m.anisotropy = 0.65;
-    m.anisotropyRotation = Math.PI / 2;
-    m.color.setScalar(1.22);
-    m.aoMapIntensity = 0.8;
+    m.normalMap ||= flat();                        // brings the tangents with it
     m.envMapIntensity = 0.62;
+    if (maps.bent && maps.wide) { own.uBent = maps.bent; has('HAS_BENT'); }
+    else if (head) { own.uHead = new THREE.Vector3(...head); has('HAS_HEAD', '0.55'); }
   } else if (kind === 'eye') {
-    m.roughness = 0.35;
+    m.roughness = 0.16;
     m.roughnessMap = null;
     m.metalness = 0;
     m.metalnessMap = null;
     m.normalMap = null;
-    m.aoMapIntensity = 0.55;
-    m.envMapIntensity = 0.7;
-    m.clearcoat = 0.6;
-    m.clearcoatRoughness = 0.08;
+    m.aoMap = null;
+    m.specularIntensity = 0.7;
+    m.envMapIntensity = 0.8;
     m.alphaMap = null;
     m.alphaTest = 0;
     m.alphaToCoverage = false;
+    if (maps.sclera && maps.iris) {
+      m.normalMap = flat();
+      own.uWhite = maps.sclera;
+      has('HAS_WHITE');
+    }
   } else if (kind === 'fabric') {
     m.sheen = 0.5;
     m.sheenRoughness = 0.55;
@@ -320,6 +363,12 @@ export function surface(spec, maps, shared) {
     m.roughness = 0.08;
     m.clearcoat = 1;
   }
-  tailor(m, shared, { skin: kind === 'skin', white: kind === 'eye' && maps.color ? maps.sclera : null });
-  return m;
+  return tailor(m, shared, { kind: ['skin', 'hair', 'eye'].includes(kind) ? kind : 'plain', own });
+}
+
+let even = null;
+function flat() {
+  even ||= new THREE.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1);
+  even.needsUpdate = even.version === 0;
+  return even;
 }

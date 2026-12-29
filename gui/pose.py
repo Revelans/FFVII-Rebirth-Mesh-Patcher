@@ -232,10 +232,9 @@ def life(names, parents, poses):
     return out
 
 
-def skin(positions, normals, joints, weights, matrices):
-    """Positions and normals moved by the bones they follow."""
+def skin(positions, directions, joints, weights, matrices):
     pos = np.zeros_like(positions)
-    nrm = np.zeros_like(normals)
+    turned = [np.zeros_like(d) for d in directions]
     m = matrices.astype(np.float32)
     for k in range(joints.shape[1]):
         w = weights[:, k]
@@ -246,8 +245,11 @@ def skin(positions, normals, joints, weights, matrices):
         ww = w[some, None]
         pos[some] += ww * (np.einsum("nij,nj->ni", t[:, :, :3], positions[some])
                            + t[:, :, 3])
-        nrm[some] += ww * np.einsum("nij,nj->ni", t[:, :, :3], normals[some])
+        for d, out in zip(directions, turned):
+            out[some] += ww * np.einsum("nij,nj->ni", t[:, :, :3], d[some])
     none = weights.sum(axis=1) < 1e-6
-    pos[none], nrm[none] = positions[none], normals[none]
-    nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-9)
-    return pos, nrm
+    pos[none] = positions[none]
+    for d, out in zip(directions, turned):
+        out[none] = d[none]
+        out /= np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9)
+    return pos, turned

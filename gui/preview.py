@@ -15,10 +15,10 @@ the installed game. Without the game those parts are simply plain.
 
 The two kinds of material describe themselves differently:
 
-  a mod's     names each texture's job ("Color", "Roughness"), so it is read;
-  the game's  uses a compact format that needs a schema to read, but its
-              textures are named by a fixed ending (_C, _N, _Mr ...), so the
-              job is taken from the name.
+  a mod's     spells everything out, so it is read;
+  the game's  uses a compact format that needs a schema to read, but the
+              names it has for its textures ("Color", "Roughness") sit right
+              next to them and are easy to spot.
 
 WHAT IS SENT
 ------------
@@ -29,6 +29,7 @@ the raw buffers it describes. See pack().
 import collections
 import json
 import os
+import re
 import struct
 import threading
 
@@ -499,27 +500,35 @@ def texture(world, pid, largest=2048):
 # Materials
 # ---------------------------------------------------------------------------
 
-# What a mod calls a texture -> the job it does.
+# What a material calls a texture -> the job it does.
 ROLES = {
     "color": "color", "basecolor": "color", "base color": "color",
     "diffuse": "color", "albedo": "color",
     "normal": "normal", "roughness": "roughness", "metallic": "metallic",
-    "occlusion": "occlusion", "wideocclusion": "occlusion",
+    "occlusion": "occlusion", "wideocclusion": "wide",
+    "widebentnormal": "bent",
     "coverage": "coverage", "opacity": "opacity", "opacitymask": "coverage",
     "emissive": "emissive", "emissivecolor": "emissive",
+    "detail": "detail", "detailnormal": "fine", "pores": "pores",
+    "iriscolor": "iris",
 }
 
 # The same, from the ending of one of the game's texture names. _Mr and _Mg are
 # the red and green of one mask -- metal and roughness, in that order; the r is
 # not for roughness. (Measured: a face is 0 in one and 170 in the other.)
 ENDINGS = [("_c", "color"), ("_n", "normal"), ("_mr", "metallic"),
-           ("_mg", "roughness"), ("_o", "occlusion"), ("_a", "coverage"),
+           ("_mg", "roughness"), ("_o", "wide"), ("_a", "coverage"),
            ("_e", "emissive")]
 
+# How the game's own materials store which texture they call what: a name, "for
+# the whole material", no number, and one of the package's imports.
+_TOLD = re.compile(rb"(....)\0{4}\x02\xff{4}(....)", re.S)
+
 # What sort of surface a material is, from the game material it is based on.
-KINDS = [("eye", "eye"), ("hair", "hair"), ("skin", "skin"),
+KINDS = [("eyelash", "standard"), ("eyebrow", "brow"),
+         ("eye", "eye"), ("hair", "hair"), ("skin", "skin"),
          ("fabric", "fabric"), ("cloth", "fabric"), ("materia_", "gem"),
-         ("glass", "glass"), ("translucent", "glass"),
+         ("glass", "glass"), ("crystal", "glass"), ("translucent", "glass"),
          ("transparent", "glass")]
 
 
@@ -533,31 +542,54 @@ def _named(leaf):
     return next((role for end, role in ENDINGS if low.endswith(end)), None)
 
 
+def _two_pictures(textures):
+    if "iris" in textures and "color" in textures:
+        textures["sclera"] = textures.pop("color")
+
+
+def _told(data):
+    pkg = zen.ZenPackage(data)
+    span = pkg.find_export_payload(MATERIAL_INSTANCE)
+    out = {}
+    for m in _TOLD.finditer(data, *span) if span else ():
+        name, = struct.unpack("<I", m[1])
+        obj, = struct.unpack("<i", m[2])
+        if name < len(pkg.names) and -len(pkg.imports) <= obj < 0:
+            out[pkg.names[name]] = pkg.imports[-obj - 1]
+    return out
+
+
 def _game_material(world, pid):
-    """One of the game's materials, by the names of what it points at."""
     out = dict(name=game().leaf(pid) or "", kind="standard", textures={},
                stock=True)
-    stem = out["name"].lower()
-    for dep in game().deps(pid):
-        leaf = game().leaf(dep)
-        if not leaf:
-            continue
-        if leaf.startswith("RMI_"):
+    textures = out["textures"]
+    leaves = {dep: game().leaf(dep) for dep in game().deps(pid)}
+    for leaf in leaves.values():
+        if leaf and leaf.startswith("RMI_"):
             out["kind"] = _kind_of(leaf)
             if "coverage" in leaf.lower():
                 out["masked"] = True
-            continue
-        role = _named(leaf)
+    if _kind_of(out["name"]) == "brow":     # its parent does not say so
+        out["kind"] = "brow"
+    objects = {game().object_of(dep): dep for dep, leaf in leaves.items()
+               if leaf}
+    for param, obj in _told(game().package(pid)).items():
+        role = ROLES.get(param.lower())
+        if role and obj in objects:
+            textures[role] = "%016x" % objects[obj]
+    if textures:
+        _two_pictures(textures)
+        return out
+    stem = out["name"].lower()
+    for dep, leaf in leaves.items():
+        role = _named(leaf) if leaf else None
         if role is None or "_detail_" in leaf.lower():
             continue
-        # An eye is two pictures: the iris is its own, the white is shared.
-        if role == "color" and leaf.lower().startswith("common_eye"):
-            role = "sclera"
-        # A mod can carry its own copy of a texture under the game's name; the
-        # world looks in the mod first, just as the game does.
+        if role == "color" and out["kind"] == "eye":
+            role = "sclera" if leaf.lower().startswith("common_eye") else "iris"
         own = leaf.lower().rsplit("_", 1)[0] == stem
-        if role not in out["textures"] or own:
-            out["textures"][role] = "%016x" % dep
+        if role not in textures or own:
+            textures[role] = "%016x" % dep
     return out
 
 
@@ -599,13 +631,12 @@ def _mod_material(world, src, pid, depth=0):
     given = {str((e.get("ParameterInfo") or {}).get("Name", "")).lower():
              imported(e.get("ParameterValue"))
              for e in props.get("TextureParameterValues") or []}
-    # Several names can feed one job. The plain one ("Occlusion") says what
-    # the others ("WideOcclusion") only imply, so it is applied last.
     for param, found in sorted(given.items(), key=lambda kv: kv[0] in
                                ROLES.values()):
         role = ROLES.get(param)
         if role and found:
             textures[role] = "%016x" % found[1]
+    _two_pictures(textures)
     # A cut-out left over from a copied material does nothing in the game
     # unless the surface it is based on has cut-outs.
     if not out.get("masked", True):
@@ -751,15 +782,87 @@ def _weights(n, skin):
     return joints, weights
 
 
-def _normals(n, raw):
+def _frames(n, raw):
     size = len(raw) // max(n, 1)
     if size == 4:
-        return shader_decode.decode(raw.view("<u4"))[0].astype(np.float32)
-    if size == 8:
-        out = raw.reshape(n, 8)[:, 4:7].view(np.int8).astype(np.float32)
+        words = raw.view("<u4")
+        nrm, tan, _ = shader_decode.decode(words)
+        ahead = words >> 31
     else:
-        out = raw.view("<i2").reshape(n, 8)[:, 4:7].astype(np.float32)
-    return out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9)
+        rows = raw.view(np.int8 if size == 8 else "<i2").reshape(n, 8)
+        nrm, tan = rows[:, 4:7], rows[:, :3]
+        ahead = rows[:, 7] >= 0
+    unit = []
+    for v in (nrm, tan):
+        v = v.astype(np.float32)
+        unit.append(v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True),
+                                   1e-9))
+    return (*unit, np.where(ahead, 1, -1).astype(np.float32))
+
+
+def _paired(pos, tri):
+    if len(tri) < 32:
+        return False
+    a, b, c = (pos[tri[:, k]] for k in range(3))
+    spot = np.round((a + b + c) * 2e4).astype(np.int64)
+    spot = spot @ np.array([1, 1 << 21, 1 << 42])
+    order = np.argsort(spot, kind="stable")
+    spot, face = spot[order], np.cross(b - a, c - a)[order]
+    back = ((spot[1:] == spot[:-1])
+            & (np.einsum("ij,ij->i", face[1:], face[:-1]) < 0))
+    return bool(2 * back.sum() > 0.8 * len(tri))
+
+
+def _two_eyes(pos, eye):
+    at = pos[eye]
+    a = at[0]
+    b = at[np.linalg.norm(at - a, axis=1).argmax()]
+    for _ in range(3):
+        right = np.linalg.norm(at - a, axis=1) > np.linalg.norm(at - b, axis=1)
+        if right.all() or not right.any():
+            return [eye]
+        a, b = at[~right].mean(axis=0), at[right].mean(axis=0)
+    size = np.linalg.norm(at[right] - b, axis=1).max()
+    return ([eye[~right], eye[right]] if np.linalg.norm(a - b) > 1.5 * size
+            else [eye])
+
+
+def _round_eye(nrm, tan, side, uv):
+    """The normals of one eye, evened out around the middle of its iris. The
+    game's have a dent there, which would break up what the eye mirrors."""
+    at = uv.astype(float) - 0.5
+    r = np.linalg.norm(at, axis=1)
+    near = np.exp(-(r / 0.06) ** 2)
+    if near.sum() < 1:
+        return nrm
+    ahead = near @ nrm
+    ahead /= np.linalg.norm(ahead)
+    out = at[:, :1] * tan + at[:, 1:] * np.cross(nrm, tan) * side[:, None]
+    out -= (out @ ahead)[:, None] * ahead
+    out /= np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9)
+    tilt = np.arccos(np.clip(nrm @ ahead, -1, 1))
+    odd = np.stack([r, r ** 3, r ** 5], axis=1)
+    fit, *_ = np.linalg.lstsq(odd[r < 0.4], tilt[r < 0.4], rcond=None)
+    even = np.cos(odd @ fit)[:, None] * ahead + np.sin(odd @ fit)[:, None] * out
+    much = np.clip((0.36 - r) / 0.12, 0, 1)[:, None]
+    return nrm + (even - nrm) * much
+
+
+LID_SHADE = 0.0030
+
+
+def _lid_shade(pos, eye, around):
+    out = np.zeros(len(eye), np.float32)
+    at, near = pos[eye], pos[around]
+    low, high = at.min(axis=0) - 0.008, at.max(axis=0) + 0.008
+    near = near[((near > low) & (near < high)).all(axis=1)]
+    for k in range(0, len(near), 256):
+        gap = near[None, k:k + 256] - at[:, None]
+        far = np.linalg.norm(gap, axis=2)
+        above = 0.62 + 0.38 * gap[:, :, 1] / np.maximum(far, 1e-9)
+        out = np.maximum(out, (above * np.exp(-(far / LID_SHADE) ** 2))
+                         .max(axis=1))
+    return out
 
 
 def model(world, pid, posed=True):
@@ -778,8 +881,8 @@ def model(world, pid, posed=True):
            _streamed(payload, end, src.bulk(pid)))
     n = geo["n"]
     pos = geo["pos"].reshape(n, 3)
-    nrm = _normals(n, geo["frames"])
-    uv = geo["uv"].reshape(n, geo["sets"], 2)[:, 0].astype("<f2")
+    nrm, tan, side = _frames(n, geo["frames"])
+    uv = geo["uv"].reshape(n, geo["sets"], 2)
     index = geo["index"].astype("<u4")
 
     alive = np.zeros((n, 4), np.uint8)
@@ -803,8 +906,9 @@ def model(world, pid, posed=True):
                     move[joints[:, k]] * weights[:, k, None] * 255
                 ).clip(0, 255).astype(np.uint8)
             if posed:
-                pos, nrm = pose.skin(pos.astype(np.float32), nrm, joints,
-                                     weights, matrices)
+                pos, (nrm, tan) = pose.skin(
+                    pos.astype(np.float32), (nrm, tan), joints, weights,
+                    matrices)
 
     # The game counts Z up and centimetres; the viewer Y up and metres.
     # Swapping two axes also turns left-handed into right-handed.
@@ -814,11 +918,10 @@ def model(world, pid, posed=True):
         x, y, _z = marks.pop("ahead")
         view = np.array([[y, 0, -x], [0, 1, 0], [x, 0, y]], np.float32) @ view
     pos = ((pos @ view.T) * 0.01).astype("<f4")
-    nrm = nrm @ view.T
+    nrm, tan = nrm @ view.T, tan @ view.T
     marks = {k: ((view @ v) * 0.01).tolist() for k, v in marks.items()}
+    side = -side                        # the swap mirrors this one
     index = _facing_out(pos, nrm, index)
-    packed = np.zeros((n, 4), np.int8)
-    packed[:, :3] = np.round(nrm * 127).clip(-127, 127)
 
     deps = src.deps(pid)
     materials = []
@@ -831,11 +934,33 @@ def model(world, pid, posed=True):
     parts = [dict(start=s["base_index"], count=s["n_triangles"] * 3,
                   material=s["material_index"], off=s["disabled"])
              for s in sections]
+    tri = index.reshape(-1, 3)
+    faces = {}
+    for s in parts:
+        m = materials[s["material"]] if s["material"] < len(materials) else {}
+        own = tri[s["start"] // 3:s["start"] // 3 + s["count"] // 3]
+        if "coverage" in m.get("textures", ()):
+            s["paired"] = _paired(pos, own)
+        if m.get("kind") in ("eye", "skin"):
+            faces.setdefault(m["kind"], []).append(np.unique(own))
+    for eyes in faces.get("eye", ()):
+        for eye in _two_eyes(pos, eyes):
+            nrm[eye] = _round_eye(nrm[eye], tan[eye], side[eye], uv[eye, 0])
+            if "skin" in faces:
+                alive[eye, 3] = np.round(
+                    255 * _lid_shade(pos, eye, np.concatenate(faces["skin"])))
+
     shown = [s for s in parts if not s["off"]] or parts
     used = np.unique(np.concatenate(
         [index[s["start"]:s["start"] + s["count"]] for s in shown])) \
         if shown else np.arange(n)
     seen = pos[used] if len(used) else pos
+    normal, tangent = np.zeros((n, 4), "<i2"), np.zeros((n, 4), np.int8)
+    normal[:, :3] = np.round(nrm * 32767).clip(-32767, 32767)
+    tangent[:, :3] = np.round(tan * 127).clip(-127, 127)
+    tangent[:, 3] = 127 * side
+    sets = {("uv", "uv1", "uv2")[k]: uv[:, k].astype("<f2")
+            for k in range(min(geo["sets"], 3))}
     return pack(dict(
         name=pkgedit.package_name_of(pkg).rsplit("/", 1)[-1],
         vertices=n, triangles=len(index) // 3, person=person,
@@ -844,8 +969,8 @@ def model(world, pid, posed=True):
         parts=parts, materials=materials,
         editable=meshparts._further(payload, head["first_level"],
                                     head["n_lods"]) is not None,
-    ), dict(position=pos, normal=packed, uv=np.ascontiguousarray(uv),
-            alive=alive, index=index))
+    ), dict(position=pos, normal=normal, tangent=tangent, alive=alive,
+            index=index, **sets))
 
 
 def _facing_out(pos, nrm, index):

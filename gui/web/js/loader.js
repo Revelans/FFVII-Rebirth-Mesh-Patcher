@@ -64,7 +64,8 @@ export async function texture(args, { srgb = false, sharp = 8 } = {}, signal) {
 // because when the card loses its own the page starts over (see stage.js).
 function release(buffer) { buffer.transfer?.(0); }
 
-const COLOURED = new Set(['color', 'sclera', 'emissive']);
+const COLOURED = new Set(['color', 'iris', 'sclera', 'emissive']);
+const SECOND = new Set(['wide', 'bent']);
 
 // One model on show: a group of meshes, one per part, all drawing from the same
 // buffers so that a part can be hidden without touching the others.
@@ -78,12 +79,16 @@ export class Model {
     this.meshes = [];
     const at = {
       position: new THREE.BufferAttribute(info.view('position', Float32Array), 3),
-      normal: new THREE.BufferAttribute(info.view('normal', Int8Array), 4, true),
-      uv: new THREE.Float16BufferAttribute([], 2),
+      normal: new THREE.BufferAttribute(info.view('normal', Int16Array), 4, true),
+      tangent: new THREE.BufferAttribute(info.view('tangent', Int8Array), 4, true),
       alive: new THREE.BufferAttribute(info.view('alive', Uint8Array), 4, true),
     };
-    at.uv.array = info.view('uv', Uint16Array);
-    at.uv.count = info.vertices;
+    for (const k of ['uv', 'uv1', 'uv2']) {
+      if (!info.at[k]) continue;
+      at[k] = new THREE.Float16BufferAttribute([], 2);
+      at[k].array = info.view(k, Uint16Array);
+      at[k].count = info.vertices;
+    }
     this.attributes = at;
     this.index = new THREE.BufferAttribute(info.view('index', Uint32Array), 1);
     const all = [...Object.values(at), this.index], { buffer } = this.index.array;
@@ -110,17 +115,22 @@ export class Model {
     const { info } = this;
     const wanted = new Map();
     const used = new Set(info.parts.map((p) => p.material));
+    const want = (role, pid) => {
+      const srgb = COLOURED.has(role), channel = SECOND.has(role) && this.attributes.uv1 ? 1 : 0;
+      return { key: `${pid}:${srgb}:${channel}`, pid, srgb, channel };
+    };
     info.materials.forEach((spec, i) => {
       if (!used.has(i)) return;
       for (const [role, pid] of Object.entries(spec.textures)) {
-        const key = `${pid}:${COLOURED.has(role)}`;
-        if (!wanted.has(key)) wanted.set(key, { pid, srgb: COLOURED.has(role) });
+        const w = want(role, pid);
+        if (!wanted.has(w.key)) wanted.set(w.key, w);
       }
     });
     const got = new Map();
-    await Promise.all([...wanted].map(async ([key, { pid, srgb }]) => {
+    await Promise.all([...wanted].map(async ([key, { pid, srgb, channel }]) => {
       try {
         const t = await texture({ id, pid, max: largest }, { srgb }, signal);
+        t.channel = channel;
         this.textures.push(t);
         await take?.(t);
         got.set(key, t);
@@ -132,9 +142,14 @@ export class Model {
       if (!used.has(i)) return;
       const maps = {};
       for (const [role, pid] of Object.entries(spec.textures)) {
-        maps[role] = got.get(`${pid}:${COLOURED.has(role)}`);
+        maps[role] = got.get(want(role, pid).key);
       }
-      this.materials[i] = surface(spec, maps, this.shared);
+      const parts = info.parts.filter((p) => p.material === i);
+      this.materials[i] = surface(spec, maps, this.shared, {
+        paired: parts.every((p) => p.paired),
+        fine: !!this.attributes.uv2,
+        head: info.marks?.head,
+      });
     });
     const blank = surface({ kind: 'plain' }, {}, this.shared);
     this.materials.push(blank);

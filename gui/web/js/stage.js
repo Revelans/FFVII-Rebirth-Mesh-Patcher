@@ -9,7 +9,8 @@ import { EffectComposer } from '../vendor/three/addons/postprocessing/EffectComp
 import { RenderPass } from '../vendor/three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from '../vendor/three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from '../vendor/three/addons/postprocessing/OutputPass.js';
-import { floor, studio, lamps } from './backdrop.js';
+import { floor } from './backdrop.js';
+import { studio, lamps } from './lighting.js';
 import { Lifestream, motes } from './lifestream.js';
 import { makeShared, highlight, prepare } from './materials.js';
 import { load } from './loader.js';

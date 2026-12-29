@@ -18,7 +18,7 @@ from gui import preview
 from gui import settings
 
 # Changes when portraits are drawn differently, so old ones are drawn again.
-LOOK = 2
+LOOK = 3
 
 
 def _colour_blocks(raw, opaque, every):

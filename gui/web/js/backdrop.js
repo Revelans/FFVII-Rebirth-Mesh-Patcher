@@ -1,6 +1,3 @@
-// What the costume stands on and is lit by: the floor with its ring, and the
-// lamps. What flows behind it is in lifestream.js.
-
 import * as THREE from '../vendor/three/three.module.min.js';
 
 // The floor: dark still water that lets the reflection through near the model
@@ -52,56 +49,4 @@ export function floor(shared, sky) {
   mesh.rotation.x = -Math.PI / 2;
   mesh.renderOrder = 1;
   return mesh;
-}
-
-// A photographer's studio, seen only in reflections: one big soft key light,
-// a cool fill, and two tall strips behind that draw the outline.
-export function studio(renderer) {
-  const room = new THREE.Scene();
-  const lamp = (w, h, colour, power, at) => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(colour).multiplyScalar(power), side: THREE.DoubleSide }));
-    m.position.set(...at);
-    m.lookAt(0, 0, 0);
-    room.add(m);
-  };
-  const shell = new THREE.Mesh(new THREE.SphereGeometry(20, 32, 16), new THREE.ShaderMaterial({
-    side: THREE.BackSide,
-    vertexShader: 'varying vec3 d; void main(){ d = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
-    fragmentShader: `varying vec3 d; void main(){ float h = normalize(d).y;
-      gl_FragColor = vec4(mix(vec3(.030,.046,.050), vec3(.17,.20,.215), smoothstep(-.35, .95, h)), 1.); }`,
-  }));
-  room.add(shell);
-  lamp(7, 6, 0xfff0e0, 5.2, [-6, 7, 8]);
-  lamp(5, 8, 0xcfe6ff, 1.7, [9, 3, 5]);
-  lamp(2.4, 11, 0xc9fff0, 6.0, [-8, 3, -8]);
-  lamp(2.4, 11, 0xffe6d6, 5.4, [8.5, 3, -7]);
-  lamp(8, 3, 0xffffff, 2.4, [0, 11, 0]);
-  // A wide, dim card behind the camera: without it anything flat and shiny
-  // that faces the viewer -- a sword, for one -- reflects only the dark.
-  lamp(13, 7, 0xdcebf2, 0.85, [2.5, 2.5, 11]);
-  const maker = new THREE.PMREMGenerator(renderer);
-  const map = maker.fromScene(room, 0.025).texture;
-  maker.dispose();
-  return map;
-}
-
-export function lamps(scene, { shadows = 2048 } = {}) {
-  const key = new THREE.DirectionalLight(0xfff1e4, 2.7);
-  key.position.set(-1.35, 3.6, 2.1);
-  key.target.position.set(0, 0.95, 0);
-  if (shadows) {
-    key.castShadow = true;
-    key.shadow.mapSize.set(shadows, shadows);
-    Object.assign(key.shadow.camera, { left: -1.5, right: 1.5, top: 1.6, bottom: -1.4, near: 0.5, far: 8 });
-    key.shadow.bias = -0.0004;
-    key.shadow.normalBias = 0.012;
-    key.shadow.radius = 4;
-  }
-  const left = new THREE.DirectionalLight(0xdcfff6, 1.7);
-  left.position.set(-2.4, 2.4, -3.0);
-  const right = new THREE.DirectionalLight(0xffe0cc, 1.7);
-  right.position.set(2.8, 2.6, -2.6);
-  scene.add(key, key.target, left, right);
-  return key;
 }
