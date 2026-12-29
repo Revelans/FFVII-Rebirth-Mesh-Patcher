@@ -60,6 +60,11 @@ SLOT_ID = {
     WEAPON: re.compile(r"^WE\d{4}_\d{2}(?=_|$)", re.I),
 }
 
+# Filed among Cloud's outfits, but no outfits: splashes of blood the game lays
+# over his skin in a few cut scenes ("Brood" is its own spelling). A costume
+# moved onto one would be drawn on top of the one he is wearing.
+SPLATTER = re.compile(r"_CutBrood", re.I)
+
 # Where the per-slot files live inside a folder: the mesh, and the physics,
 # condition and effect assets named after it. These are the ones a second
 # slot needs its own copy of.
@@ -97,6 +102,11 @@ def stock(kind):
     got = _stock.get(kind)
     if got is not None:
         return got
+    return remember(kind, read_stock(kind) or bundled(kind))
+
+
+def read_stock(kind):
+    """The game's own list, or {} without the game. Takes a few seconds."""
     found, pattern = {}, _mesh_pattern(kind)
     for u in stockgraft._utocs():
         try:
@@ -107,12 +117,19 @@ def stock(kind):
             m = pattern.search(p.replace("\\", "/"))
             if m:
                 found[m.group(1)] = m.group(2)
-    if not found:
-        # The mesh leaf is always the folder's own slot id -- checked over
-        # all 85 costumes and 208 weapons -- so the copy stores names only.
-        names = (stockslots.COSTUMES if kind == COSTUME
-                 else stockslots.WEAPONS)
-        found = {f: SLOT_ID[kind].match(f).group(0) for f in names}
+    return found
+
+
+def bundled(kind):
+    """The copy of that list in stockslots.py. The mesh leaf is always the
+    folder's own slot id -- checked over all 85 costumes and 208 weapons -- so
+    the copy stores names only."""
+    names = stockslots.COSTUMES if kind == COSTUME else stockslots.WEAPONS
+    return {f: SLOT_ID[kind].match(f).group(0) for f in names}
+
+
+def remember(kind, found):
+    """Use `found` as the answer to stock(kind) from here on."""
     _stock[kind] = found
     _stock_lower[kind] = {f.lower() for f in found}
     return found
@@ -200,7 +217,8 @@ def choices_for(kind, folder):
     if not char:
         return []
     return sorted(f for f in stock(kind)
-                  if (character_of(kind, f) or "").lower() == char)
+                  if (character_of(kind, f) or "").lower() == char
+                  and not SPLATTER.search(f))
 
 
 # ---------------------------------------------------------------------------
