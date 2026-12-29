@@ -13,11 +13,14 @@ the file, so switching a part back on is the same edit in reverse. That is why
 this is the lever used here rather than deleting triangles: nothing is lost, and
 a wrong guess costs a rebuild rather than the model.
 
-WHAT THIS DOES NOT DO
----------------------
-Only LOD 0 is described. A multi-LOD mesh is reported and refused rather than
-half-edited: switching a part off at LOD 0 alone would make it reappear as the
-camera pulls back, which looks like the tool being broken.
+LEVELS OF DETAIL
+----------------
+The parts listed are those of the first level, the one seen up close. The levels
+further out are simpler versions of the same pieces on the same material slots,
+so each of their sections follows the parts that share its slot: `wanted` works
+out every flag to set. A mesh whose levels cannot all be found is reported with
+`further` as None and must not be edited -- a part switched off up close alone
+would reappear as the camera pulls back, which looks like the tool being broken.
 """
 
 import struct
@@ -42,6 +45,43 @@ def _slot_table(data, toc):
         target = resolve.get(imp)
         out[i] = (slot, target[0] if target else "")
     return out
+
+
+# What stands between the active bones of a level the game streams and the next
+# level: its counts, a table of where each buffer sits, and four numbers more.
+_STREAMED = 25 + 36 * 4 + 16
+
+
+def _further(payload, first, n_lods):
+    """
+    [(material slot, flag offset)] for the sections of every level after the
+    first, or None if one of them cannot be found.
+    """
+    out, o = [], first
+    try:
+        for k in range(n_lods):
+            lod = skm.parse_level_header(payload, o)
+            has_dup, end = meshfix.detect_dup_verts(
+                payload, lod["sections_at"], lod["n_sections"])
+            at = lod["sections_at"]
+            for _ in range(lod["n_sections"]):
+                sec, layout = meshfix.parse_section_bounds(payload, at, has_dup)
+                if meshfix.u32(payload, layout["dup_end"]) > 1:
+                    return None
+                if k:
+                    out.append((sec["material_index"], layout["dup_end"]))
+                at = layout["end"]
+            if not lod["n_sections"]:
+                return None
+            if k == n_lods - 1:
+                return out
+            if lod["inlined"]:
+                size_at = meshfix._walk_vertex_buffers(payload, end)["size_at"]
+                o = size_at + 4 + meshfix.u32(payload, size_at)
+            else:
+                o = end + 4 + 2 * meshfix.u32(payload, end) + _STREAMED
+    except (ValueError, IndexError, TypeError, struct.error):
+        return None
 
 
 def read_export(data, payload_start, payload, slots):
@@ -75,15 +115,35 @@ def read_export(data, payload_start, payload, slots):
             flag_at=flag_at,
         ))
         o = layout["end"]
-    return dict(n_lods=lod["n_lods"], old_format=has_dup, parts=parts)
+    further = _further(payload, lod["first_level"], lod["n_lods"])
+    if further is not None:
+        further = [(payload_start + at,
+                    [k for k, p in enumerate(parts) if p["slot_index"] == slot])
+                   for slot, at in further]
+    return dict(n_lods=lod["n_lods"], old_format=has_dup, parts=parts,
+                further=further)
+
+
+def wanted(mesh, off):
+    """
+    What `apply` needs to leave out the parts numbered `off` (counted from 0, in
+    the order the mesh lists them) at every level of detail. A section further
+    out goes only when every part it stands for goes.
+    """
+    out = {p["flag_at"]: k in off for k, p in enumerate(mesh["parts"])}
+    for flag_at, stands_for in mesh["further"]:
+        if stands_for:
+            out[flag_at] = all(k in off for k in stands_for)
+    return out
 
 
 def read_container(toc):
     """
     Every skeletal mesh in a container, described as parts.
 
-    Returns [dict(chunk, path, export, n_lods, old_format, parts)] plus, for
-    anything that would not parse, a record carrying `error` instead of parts.
+    Returns [dict(chunk, path, export, n_lods, old_format, parts, further)]
+    plus, for anything that would not parse, a record carrying `error` instead
+    of parts.
     Never raises for one bad package -- a mod with three good meshes and one
     odd one is still worth working on.
     """
@@ -114,7 +174,8 @@ def read_container(toc):
                 continue
             payload = data[offset:offset + e["size"]]
             record = dict(chunk=i, path=path, package=package, export=e["name"],
-                          parts=[], n_lods=1, old_format=False, error=None)
+                          parts=[], further=None, n_lods=1, old_format=False,
+                          error=None)
             try:
                 record.update(read_export(data, offset, payload, slots))
             except Unreadable as ex:

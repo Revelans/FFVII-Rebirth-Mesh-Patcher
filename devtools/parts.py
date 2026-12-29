@@ -82,15 +82,15 @@ def gather(utoc_path):
     (toc, meshes) for one mod, with a flat part numbering across its models.
 
     Only parts this tool will actually edit are numbered. A model it has to
-    refuse -- unreadable, or more than one level of detail -- keeps its parts
-    for the listing but stays out of the numbering, so there is no number on
-    screen that cannot be acted on.
+    refuse -- unreadable, or with levels of detail it cannot follow -- stays out
+    of the numbering, so there is no number on screen that cannot be acted on.
     """
     toc = iostore.Toc(utoc_path)
     meshes = meshparts.read_container(toc)
     n = 0
     for m in meshes:
-        m["editable"] = bool(not m["error"] and m["n_lods"] == 1 and m["parts"])
+        m["editable"] = bool(not m["error"] and m["further"] is not None
+                             and m["parts"])
         if not m["editable"]:
             continue
         for p in m["parts"]:
@@ -124,10 +124,10 @@ def show(meshes, say=print):
         if m["error"]:
             say(f"      cannot read this model: {m['error']}")
             continue
-        if m["n_lods"] != 1:
-            say(f"      {m['n_lods']} levels of detail -- this tool only "
-                "describes the first, so it will not edit this model (a part "
-                "switched off would come back as the camera pulls away)")
+        if m["further"] is None:
+            say(f"      {m['n_lods']} levels of detail that this tool cannot "
+                "all find, so it will not edit this model (a part switched off "
+                "would come back as the camera pulls away)")
             continue
         if not m["parts"]:
             say("      no render sections in this model")
@@ -291,7 +291,8 @@ def rebuild(toc, meshes, chosen, utoc_path, dst_dir, say=print):
     for m in meshes:
         if not m["editable"]:
             continue
-        wanted = {p["flag_at"]: p["number"] in chosen for p in m["parts"]}
+        wanted = meshparts.wanted(m, {k for k, p in enumerate(m["parts"])
+                                      if p["number"] in chosen})
         data = new_data.get(m["chunk"]) or toc.read(m["chunk"])
         edited, changed = meshparts.apply(data, wanted)
         if changed:
