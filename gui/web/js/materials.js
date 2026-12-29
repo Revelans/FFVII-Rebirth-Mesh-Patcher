@@ -10,7 +10,22 @@
 
 import * as THREE from '../vendor/three/three.module.min.js';
 
-export const MAKO = new THREE.Color(0.24, 1.0, 0.68);
+// The greens of the Lifestream, measured in the remake's own pictures: emerald
+// where it flows, leaf green where it gathers, nearly white in its heart, all
+// on a night of deep sea green. The stage is developed like film, which washes
+// a strong green out to mint. Taking a little red away beforehand makes up for
+// it -- hence the numbers below zero.
+export const LIGHT = {
+  stream: new THREE.Color(-0.105, 0.740, 0.240),
+  leaf: new THREE.Color(0.010, 0.820, 0.120),
+  deep: new THREE.Color(0.004, 0.300, 0.290),
+  spark: new THREE.Color(0.420, 1.150, 0.620),
+  dusk: new THREE.Color(0.0075, 0.0330, 0.0265),
+  night: new THREE.Color(0.0030, 0.0112, 0.0104),
+  haze: new THREE.Color(0.0000, 0.0300, 0.0205),
+  sky: new THREE.Color(0.0040, 0.0190, 0.0440),
+};
+export const MAKO = new THREE.Color(-0.120, 0.880, 0.300);
 
 // One set per scene; every material in it shares these, so changing a value
 // changes them all at once.
@@ -70,8 +85,9 @@ const REVEAL = /* glsl */`
   #include <clipping_planes_fragment>
   float ahead = -1.0;
   if (uReveal < 0.999) {
-    float front = mix(uLow - 0.18, uHigh + 0.18, uReveal);
-    float grain = noise3(vPlace * 24.0) * 0.11 + noise3(vPlace * 85.0) * 0.035;
+    float front = mix(uLow - 0.05, uHigh + 0.30, uReveal);
+    // It comes and goes as dust, three millimetres a grain.
+    float grain = noise3(vPlace * 7.0) * 0.12 + hash3(floor(vPlace * 330.0)) * 0.13;
     ahead = vPlace.y + grain - front;
     if (ahead > 0.0) discard;
   }`;
@@ -79,12 +95,12 @@ const REVEAL = /* glsl */`
 const GLOW = /* glsl */`
   #include <emissivemap_fragment>
   if (uReveal < 0.999)
-    totalEmissiveRadiance += uGlow * (pow(smoothstep(-0.10, 0.0, ahead), 3.0) * 7.0
-                                      + smoothstep(-0.45, 0.0, ahead) * 0.12);
+    totalEmissiveRadiance += uGlow * (pow(smoothstep(-0.12, 0.0, ahead), 3.0) * 1.9
+                                      + smoothstep(-0.60, 0.0, ahead) * 0.12);
   if (uScanOn > 0.0) {
     float s = vPlace.y - uScan;
-    totalEmissiveRadiance += uGlow * uScanOn * (exp(-s * s * 2600.0) * 3.2
-      + exp(-abs(s) * 9.0) * 0.16);
+    totalEmissiveRadiance += uGlow * uScanOn * (exp(-s * s * 1700.0) * 2.2
+      + exp(-abs(s) * 8.0) * 0.16);
   }`;
 
 const CHUNKS = [
@@ -231,7 +247,7 @@ export function highlight(shared) {
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform float uTime;')
       .replace('#include <opaque_fragment>', `
-        diffuseColor.a = 0.16 + 0.10 * sin(uTime * 7.0);
+        diffuseColor.a = 0.18 + 0.09 * sin(uTime * 3.4);
         #include <opaque_fragment>`);
   };
   return m;

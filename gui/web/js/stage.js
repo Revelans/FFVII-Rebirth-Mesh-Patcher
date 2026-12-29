@@ -9,7 +9,8 @@ import { EffectComposer } from '../vendor/three/addons/postprocessing/EffectComp
 import { RenderPass } from '../vendor/three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from '../vendor/three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from '../vendor/three/addons/postprocessing/OutputPass.js';
-import { Stream, floor, motes, studio, lamps } from './backdrop.js';
+import { floor, studio, lamps } from './backdrop.js';
+import { Lifestream, motes } from './lifestream.js';
 import { makeShared, highlight, prepare } from './materials.js';
 import { load } from './loader.js';
 import { stand } from './stance.js';
@@ -40,23 +41,23 @@ export class Stage {
     this.scene.environmentIntensity = 0.95;
     this.camera = new THREE.PerspectiveCamera(FOV, 1, 0.05, 60);
     this.key = lamps(this.scene);
-    this.stream = new Stream();
+    this.stream = new Lifestream();
     this.scene.background = this.stream.target.texture;
 
     this.turn = new THREE.Group();          // what the user spins
     this.mirror = new THREE.Group();        // the same model under the floor
     this.mirror.scale.y = -1;
     this.scene.add(this.turn);
-    this.floor = floor(this.shared);
+    this.floor = floor(this.shared, this.stream.target.texture);
     this.shade = new THREE.Mesh(new THREE.PlaneGeometry(6, 6),
       new THREE.ShadowMaterial({ opacity: 0.4, depthWrite: false }));
     this.shade.rotation.x = -Math.PI / 2;
     this.shade.position.y = 0.001;
     this.shade.receiveShadow = true;
     this.shade.renderOrder = 1.5;
-    this.motes = motes();
+    this.motes = motes(this.stream);
     this.motes.renderOrder = 3;
-    this.scene.add(this.floor, this.shade, this.motes);
+    this.scene.add(this.stream.front, this.floor, this.shade, this.motes);
 
     this.composer = new EffectComposer(r, new THREE.WebGLRenderTarget(4, 4, {
       type: THREE.HalfFloatType, samples: 4,
@@ -75,11 +76,14 @@ export class Stage {
     this.composer.addPass(out);
 
     this.frame = { x: 0, y: 0, w: 1, h: 1 };
+    this.toFrame = null;                    // where it is gliding to
     this.look = { yaw: 0, pitch: 0.05, zoom: 1, at: new THREE.Vector3(0, 0.95, 0) };
     this.goal = { yaw: 0, pitch: 0.05, zoom: 1, at: new THREE.Vector3(0, 0.95, 0) };
     this.spin = 0;                          // leftover speed after a flick
     this.touched = 0;
-    this.stir = 0;
+    this.arrived = -9;
+    this.flow = 40;                         // the Lifestream's own clock
+    this.wake = this.stir = 0;              // how bright it is asked to be, and is
     this.tweens = new Set();
     this.arrivals = [];                     // pictures waiting for a free moment
     this.kept = new Set();
@@ -113,9 +117,11 @@ export class Stage {
     this.renderer.setSize(w, h, false);
     this.composer.setPixelRatio(ratio);
     this.composer.setSize(w, h);
-    this.stream.resize(w, h);
+    this.stream.resize(w, h, ratio);
+    this.renderer.getDrawingBufferSize(this.floor.material.uniforms.uView.value);
     this.motes.material.uniforms.uSize.value = h * ratio / 860;
     this.camera.aspect = w / h;
+    this.frame = this.toFrame ? { ...this.toFrame } : { x: 0, y: 0, w, h };
     this.place();
   }
 
@@ -125,15 +131,26 @@ export class Stage {
   }
 
   setFrame(frame) {
-    this.frame = frame;
+    if (!this.toFrame) this.frame = { ...frame };
+    this.toFrame = frame;
+    this.place();
+  }
+
+  // The costume glides to its new place when a panel opens or closes.
+  follow(dt) {
+    const { frame: f, toFrame: to } = this;
+    if (!to) return;
+    const off = Math.max(...Object.keys(to).map((k) => Math.abs(to[k] - f[k])));
+    if (!off) return;
+    const near = this.calm || off < 0.5 ? 1 : 1 - Math.exp(-dt * 6);
+    for (const k of Object.keys(to)) f[k] = near === 1 ? to[k] : f[k] + (to[k] - f[k]) * near;
     this.place();
   }
 
   // Centre the picture on the free part of the window.
   place() {
     const { w, h } = this.size, f = this.frame;
-    if (f.w <= 1) this.frame = { x: 0, y: 0, w, h };
-    const cx = this.frame.x + this.frame.w / 2, cy = this.frame.y + this.frame.h / 2;
+    const cx = f.x + f.w / 2, cy = f.y + f.h / 2;
     this.camera.setViewOffset(w, h, w / 2 - cx, h / 2 - cy, w, h);
     this.stream.uniforms.uFocus.value.set(cx / w, 1 - cy / h);
   }
@@ -211,7 +228,7 @@ export class Stage {
     this.loading?.abort();
     const loading = this.loading = new AbortController();
     const { signal } = loading;
-    this.tween(0.5, (t) => { this.stir = Math.max(this.stir, t * 0.8); });
+    this.rouse(0.4);
     let model;
     try {
       model = await load(id, pid, {
@@ -223,11 +240,10 @@ export class Stage {
       await this.warm(model);
     } catch (e) {
       if (signal.aborted) return null;
-      this.settle();
       throw e;
     }
     if (signal.aborted) { model.dispose(); return null; }
-    await this.leave(0.34);
+    await this.leave(0.42);
     if (signal.aborted) { model.dispose(); return null; }
     this.enter(model);
     return model;
@@ -261,23 +277,34 @@ export class Stage {
     }
   }
 
-  settle() { this.tween(1.6, (t) => { this.stir *= 1 - t * 0.2; }); }
+  // The Lifestream answers with a slow swell of light, and settles again.
+  rouse(much) { this.wake = Math.max(this.wake, much); }
+
+  drift(dt) {
+    if (this.calm) { this.stir = 0; return; }
+    this.wake *= Math.exp(-dt / 1.7);
+    this.stir += (this.wake - this.stir) * (1 - Math.exp(-dt / (this.wake > this.stir ? 0.8 : 1.6)));
+    this.flow += dt * (0.8 + this.stir * 0.3);
+  }
 
   async leave(seconds) {
     const old = this.model;
     if (!old) return;
     this.point(-1);
     this.model = null;
-    const from = this.shared.uReveal.value;
-    await this.tween(seconds, (t) => { this.shared.uReveal.value = from * (1 - t); });
+    const from = this.shared.uReveal.value, { uWelcome } = this.motes.material.uniforms;
+    const guests = uWelcome.value;
+    await this.tween(seconds, (t) => {
+      this.shared.uReveal.value = from * (1 - t);
+      uWelcome.value = guests * (1 - t);
+    });
     this.mirror.clear();
     old.dispose();
   }
 
   clear() {
     this.loading?.abort();
-    this.settle();
-    return this.leave(0.4);
+    return this.leave(0.42);
   }
 
   enter(model) {
@@ -287,8 +314,9 @@ export class Stage {
     const g = stand(model).group;
     shared.uLow.value = model.low.y;
     shared.uHigh.value = model.high.y;
-    this.floor.material.uniforms.uSize.value = clamp(
-      Math.max(size.x, size.z) * 0.62, model.info.person ? 0.5 : 0.24, 0.72);
+    const ring = clamp(Math.max(size.x, size.z) * 0.62, model.info.person ? 0.5 : 0.24, 0.72);
+    const { uSize } = this.floor.material.uniforms, was = uSize.value;
+    this.tween(1.4, (t) => { uSize.value = was + (ring - was) * t; });
     shared.uReveal.value = 0;
     this.turn.add(g);
     if (this.quality > 1 && !this.calm) {
@@ -302,12 +330,24 @@ export class Stage {
       this.turn.add(this.mirror);
       model.twin = twin;
     }
+    // The camera glides over from where it was, however large the last one was.
+    const { away, look, goal } = this;
     this.view('full', true);
-    this.look.yaw = this.goal.yaw = -0.5;
-    this.goal.yaw = 0;
+    goal.yaw = 0;
+    if (this.calm) {
+      Object.assign(look, goal, { at: look.at.copy(goal.at) });
+    } else {
+      look.yaw = -0.5;
+      if (away) look.zoom = clamp(this.distance(1) / away, 0.2, 4);
+    }
     this.touched = 0;
-    this.tween(1.25, (t) => { shared.uReveal.value = t; }, (x) => 1 - (1 - x) ** 1.7);
-    this.tween(2.2, (t) => { this.stir = Math.max(0, 1 - t); });
+    this.hurry = false;
+    this.arrived = this.time;
+    const u = this.motes.material.uniforms;
+    u.uRing.value = ring;
+    u.uWelcome.value = this.calm ? 0 : 1;
+    this.tween(1.7, (t) => { shared.uReveal.value = t; }, (x) => 1 - (1 - x) ** 2);
+    this.rouse(1);
   }
 
   setPart(i, on) {
@@ -353,9 +393,10 @@ export class Stage {
     }
     this.viewName = name;
     if (now) {
-      this.look.at.copy(goal.at);
-      this.look.zoom = goal.zoom * 0.9;
-      this.look.pitch = goal.pitch;
+      if (!this.away) this.look.at.copy(goal.at);
+      this.look.zoom = goal.zoom * 0.94;
+    } else {
+      this.hurry = true;
     }
   }
 
@@ -439,10 +480,12 @@ export class Stage {
 
   aim(dt) {
     const { look, goal } = this;
-    const ease = 1 - Math.exp(-dt * 7.5);
+    // A new costume turns to the front at leisure. The hand gets a quick answer.
+    const quick = this.touched || this.hurry ? 1 : smooth(clamp((this.time - this.arrived - 1.4) / 1.2, 0, 1));
+    const ease = 1 - Math.exp(-dt * (2.2 + 5.3 * quick));
     goal.yaw += this.spin * Math.min(1, dt * 60) * (this.canvas.classList.contains('held') ? 0 : 1);
     this.spin *= Math.exp(-dt * 3.4);
-    look.yaw += (goal.yaw - look.yaw) * (1 - Math.exp(-dt * 9));
+    look.yaw += (goal.yaw - look.yaw) * (1 - Math.exp(-dt * (2.2 + 6.8 * quick)));
     look.pitch += (goal.pitch - look.pitch) * ease;
     look.zoom *= (goal.zoom / look.zoom) ** ease;
     look.at.lerp(goal.at, ease);
@@ -450,7 +493,7 @@ export class Stage {
     const idle = this.touched ? smooth(clamp((this.time - this.touched - 6) / 4, 0, 1)) : 1;
     this.sway = (this.sway || 0) + ((this.calm ? 0 : idle) - (this.sway || 0)) * Math.min(1, dt * 1.5);
     this.turn.rotation.y = look.yaw + Math.sin(this.time * 0.30) * 0.30 * this.sway;
-    const d = this.distance(look.zoom);
+    const d = this.away = this.distance(look.zoom);
     const y = Math.sin(look.pitch) * d, flat = Math.cos(look.pitch) * d;
     this.camera.position.set(look.at.x, Math.max(0.04, look.at.y + y), look.at.z + flat);
     this.camera.lookAt(look.at);
@@ -468,10 +511,10 @@ export class Stage {
 
   flash() {
     this.floor.material.uniforms.uPulse.value = 0;
-    this.tween(1.5, (t) => {
-      this.shared.uFlash.value = (1 - t) ** 2 * Math.min(1, t * 14);
-      this.floor.material.uniforms.uPulse.value = t < 1 ? t : 0;
-      this.stir = Math.max(this.stir, (1 - t) * 0.9);
+    this.rouse(1);
+    this.tween(2.2, (t) => {
+      this.shared.uFlash.value = (1 - t) ** 2 * smooth(Math.min(1, t * 7));
+      this.floor.material.uniforms.uPulse.value = t < 1 ? 1 - (1 - t) ** 1.6 : 0;
     }, (x) => x);
   }
 
@@ -486,6 +529,8 @@ export class Stage {
     this.time += dt;
     this.pace(passed);
     this.runTweens(dt);
+    this.drift(dt);
+    this.follow(dt);
     this.render(dt);
   }
 
@@ -494,16 +539,21 @@ export class Stage {
     shared.uTime.value = time;
     shared.uLife.value = this.calm ? 0 : 1;
     if (shared.uScanOn.value > 0 && this.model) {
-      const t = (time - this.scanFrom) * 0.55;
+      const t = (time - this.scanFrom) * 0.4;
       const k = 0.5 - 0.5 * Math.cos(t * Math.PI * 2);
       shared.uScan.value = this.model.low.y + (this.model.high.y - this.model.low.y) * k;
     }
-    this.motes.material.uniforms.uTime.value = time;
-    this.motes.material.uniforms.uStir.value = this.stir;
+    const m = this.motes.material.uniforms;
+    m.uSince.value = time - this.arrived;
+    this.floor.material.uniforms.uFlow.value = this.flow;
     this.aim(dt);
+    // How high up the far end of the floor would be.
+    const far = this.camera.getWorldDirection(new THREE.Vector3()).setY(0).normalize().multiplyScalar(500);
+    far.add(this.camera.position).setY(0).project(this.camera);
+    this.floor.material.uniforms.uHorizon.value = far.y * 0.5 + 0.5;
     this.shade.material.opacity = 0.4 * shared.uReveal.value;
     this.renderer.info.reset();
-    this.stream.render(this.renderer, this.calm ? 40 : time, this.stir);
+    this.stream.render(this.renderer, dt, this.flow, this.stir);
     this.composer.render(dt);
   }
 }
