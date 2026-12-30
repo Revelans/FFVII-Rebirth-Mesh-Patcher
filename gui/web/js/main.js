@@ -123,7 +123,7 @@ class App {
       this.panel.search.value = view.search;
     }
     this.panel.fill();
-    if (view && this.mods.has(view.at)) {
+    if (view && this.panel.shown.includes(view.at)) {
       this.select(view.at, this.mods.get(view.at).models[view.which] ? view.which : 0);
     } else if (this.at && !this.mods.has(this.at)) this.select(null);
     else this.detail.show();
@@ -148,19 +148,20 @@ class App {
 
   // The first thing on the stage: whatever needs attention, else a costume.
   greet() {
-    if (this.at || !this.state.can_read) return;
+    if (!this.state?.can_read || this.sheet.isOpen || this.panel.shown.includes(this.at)) return;
     const mods = this.panel.shown.map((i) => this.mods.get(i));
     const first = mods.find((m) => m.models.length)
       || (this.state.counts.checking ? null : mods[0]);
-    if (first) this.select(first.id);
+    if (first || this.at) this.select(first?.id ?? null);
   }
 
-  select(id, which = 0) {
+  select(id, which = id === this.at ? this.which : 0) {
     const mod = this.mods.get(id);
     if (id && id === this.at && which === this.which) return;
     if (this.sheet.about && this.sheet.about !== id) this.sheet.close();
     if (this.job?.state !== 'running') this.card.hide();
     const same = id === this.at;
+    if (mod && !same && !this.panel.shown.includes(id)) this.panel.reset();
     this.at = mod ? id : null;
     this.which = which;
     this.panel.mark();
@@ -251,13 +252,15 @@ class App {
       this.sheet.body?.dispatchEvent(new CustomEvent('jobend', { detail: job }));
       // The order stays until the list is looked at in another way: tiles
       // jumping about just as they turn green would hide what happened.
-      if (!this.panel.drawChips()) this.panel.fill();
       if (job.made.length && job.state === 'done') {
         this.sheet.close();
         this.panel.reset();
         this.select(job.made[0]);
         if (job.kind !== 'open') setTimeout(() => this.stage.flash(), 1500);
-      }
+      } else if (this.panel.filter !== 'all') {
+        this.panel.fill();
+        this.greet();
+      } else this.panel.drawChips();
     }
     this.card.show(job);
     if (running !== this.busy) {
@@ -352,12 +355,15 @@ class App {
       if (this.sheet.isOpen) this.sheet.close();
       else if (this.state.classic && !$('job').hidden && !this.busy) this.card.hide();
       else if (this.state.classic && e.target.closest('#detail')) this.panel.focusSelection();
-      else if (this.panel.search.value) this.panel.reset();
+      else if (this.panel.search.value) {
+        this.panel.search.value = '';
+        this.panel.pick(this.panel.filter);
+      }
       else document.activeElement?.blur();
       return;
     }
     if (this.sheet.isOpen) return;
-    if (this.state.classic && e.target === this.panel.search && this.panel.shown.length
+    if (e.target === this.panel.search && this.panel.shown.length
         && (e.key === 'ArrowDown' || e.key === 'Enter')) {
       e.preventDefault();
       this.select(this.panel.shown[0]);

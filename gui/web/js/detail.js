@@ -129,38 +129,62 @@ export class Detail {
   }
 
   trouble(text) {
+    if (!text && !this.note) return;
     this.note = text && `The model could not be shown: ${text}`;
-    if (text) this.show();
+    if (text) this.poster();
+    this.show();
   }
 
   // --- the buttons for looking closer --------------------------------------------
 
   views(on) {
-    const m = this.app.stage.model;
+    const { stage } = this.app;
+    const m = stage.model;
+    stage.onView = null;
     if (!on || !m) { swap(this.viewsBox); return; }
     const { person, marks } = m.info;
     const list = [['full', 'Whole model', 'body']];
     if (person && marks.chest) list.push(['upper', 'Upper body', 'upper']);
     if (person && marks.head) list.push(['face', 'Face', 'face']);
     if (list.length < 2) { swap(this.viewsBox); return; }
-    swap(this.viewsBox, list.map(([key, label, pic]) => h('button', {
-      class: key === 'full' ? 'on' : '', 'aria-label': label, title: label,
-      onclick: (e) => {
-        this.app.stage.view(key);
-        for (const b of this.viewsBox.children) b.classList.toggle('on', b === e.currentTarget);
-      },
-    }, icon(pic))));
+    const buttons = list.map(([key, label, pic]) => h('button', {
+      'aria-label': label, title: label, onclick: () => stage.view(key),
+    }, icon(pic)));
+    let active;
+    stage.onView = (name) => {
+      if (name === active) return;
+      active = name;
+      buttons.forEach((button, i) => {
+        const selected = list[i][0] === name;
+        button.classList.toggle('on', selected);
+        button.setAttribute('aria-pressed', String(selected));
+      });
+    };
+    swap(this.viewsBox, buttons);
+    stage.onView('full');
   }
 
-  arrived() { this.views(true); }
+  arrived() {
+    this.poster();
+    this.views(true);
+  }
 
   // A mod without a model still has something to show: its largest picture.
   poster(none) {
+    clearTimeout(this.waiting);
     const m = this.app.mod;
     const art = none === undefined && m && (!m.models.length || this.app.stage.none)
       && (m.models[this.app.which]?.art || m.art[0]);
     this.frame.hidden = !art;
     swap(this.frame);
-    if (art) this.frame.append(h('img', { alt: '', src: address('art', { id: m.id, pid: art, max: 1024, v: m.stamp }), onerror: () => { this.frame.hidden = true; } }));
+    if (none === null) {
+      this.waiting = setTimeout(() => {
+        this.frame.hidden = false;
+        this.frame.append(h('div', { class: 'toast', role: 'status' }, 'Loading preview…'));
+      }, 420);
+    } else if (art) {
+      this.frame.append(h('img', { alt: '', src: address('art', { id: m.id, pid: art, max: 1024, v: m.stamp }),
+        onerror: (e) => { if (e.target.isConnected) this.frame.hidden = true; } }));
+    }
   }
 }

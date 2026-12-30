@@ -20,7 +20,7 @@ export class Panel {
     this.heroBox = h('section', { class: 'hero' });
     this.search = h('input', {
       type: 'search', placeholder: 'Search', spellcheck: false, 'aria-label': 'Search your mods',
-      oninput: () => this.fill(),
+      oninput: () => this.pick(this.filter),
     });
     this.sortButton = h('button', { class: 'sort', title: 'Change the order', onclick: () => { this.newest = !this.newest; this.fill(); } });
     this.chips = h('div', { class: 'chips' });
@@ -116,6 +116,7 @@ export class Panel {
     this.filter = filter;
     this.fill();
     this.list.scrollTop = 0;
+    this.app.greet();
   }
 
   options() {
@@ -153,7 +154,7 @@ export class Panel {
 
   drawChips() {
     const options = this.options();
-    if (!options.some(([k]) => k === this.filter)) { this.filter = 'all'; return false; }
+    if (!options.some(([k]) => k === this.filter)) return false;
     const more = h('select', { 'aria-label': 'Filter mods', onchange: (e) => this.pick(e.target.value) },
       h('option', { disabled: true, selected: true }, 'Filters'),
       options.map(([key, label, n], i) => h('option', { value: key, selected: i >= 2 && key === this.filter }, `${label} (${n})`)));
@@ -168,7 +169,7 @@ export class Panel {
   fill() {
     const { mods, state } = this.app;
     if (!state) return;
-    if (!this.drawChips()) this.drawChips();
+    if (!this.drawChips()) { this.filter = 'all'; this.drawChips(); }
     this.el.classList.toggle('bare', !mods.size);
     swap(this.sortButton, icon('sort'), this.newest ? 'Newest' : 'A\u2013Z');
 
@@ -193,7 +194,7 @@ export class Panel {
     const headed = state.classic || mine.length || dropped.length;
     swap(this.list, section('Just made', mine) || [], section('Opened', dropped) || [], section(headed ? 'Installed' : '', installed) || []);
     if (!this.shown.length && mods.size) {
-      this.list.append(h('div', { class: 'nothing' }, h('b', {}, 'Nothing matches'), h('button', { class: 'link', onclick: () => this.reset() }, 'Show everything')));
+      this.list.append(h('div', { class: 'nothing' }, h('b', {}, 'Nothing matches'), h('button', { class: 'link', onclick: () => { this.reset(); this.app.greet(); } }, 'Show everything')));
     }
     if (!state.classic) for (const id of this.shown) this.watch.observe(this.tiles.get(id));
     this.mark(false);
@@ -276,7 +277,7 @@ export class Panel {
   }
 
   focusSelection() {
-    this.list.querySelector('.mod-row[tabindex="0"]')?.focus();
+    this.tiles.get(this.app.at)?.focus();
   }
 
   walk(step) {
@@ -284,7 +285,7 @@ export class Panel {
     const next = this.shown[Math.max(0, Math.min(this.shown.length - 1, i + step))];
     if (next) {
       this.app.select(next);
-      if (this.app.state.classic) this.tiles.get(next).focus({ preventScroll: true });
+      this.tiles.get(next).focus({ preventScroll: true });
     }
   }
 
@@ -314,13 +315,16 @@ export class Panel {
     if (!t || t.dataset.pic === m.stamp || m.state === 'checking') return;
     const key = this.keyOf(m);
     const has = m.portrait || this.pictures.has(key);
+    const render = m.models.length > 0 && !this.app.stage.none;
+    const fallback = () => this.plain(t, m.kind === 'weapon' ? 'sword' : m.models.length ? 'hanger' : 'box');
     if (!quietly) {
       t.dataset.pic = m.stamp;
-      if (has) { this.put(t, this.pictures.get(key) || address('portrait', { id: m.id, v: m.stamp })); return; }
+      if (has) { this.put(t, this.pictures.get(key) || address('portrait', { id: m.id, v: m.stamp }), false, fallback); return; }
       const art = m.models[0]?.art || m.art[0];
-      if (art) this.put(t, address('art', { id: m.id, pid: art, max: 360, v: m.stamp }), m.models.length > 0, () => { if (!m.models.length) this.plain(t, 'box'); });
+      if (art) this.put(t, address('art', { id: m.id, pid: art, max: 360, v: m.stamp }), render, render ? null : fallback);
+      else if (!render) fallback();
     } else if (has) return;
-    if (!m.models.length) return;
+    if (!render) return;
     try {
       const blob = await this.app.portraits.want(key, { id: m.id, pid: m.models[0].pid, ...TILE });
       if (!this.pictures.has(key)) {        // it may have been asked for twice
@@ -328,7 +332,7 @@ export class Panel {
         upload('keep', { id: m.id, v: m.stamp }, blob).catch(() => {});
       }
       if (t.dataset.pic === m.stamp) this.put(t, this.pictures.get(key));
-    } catch { this.plain(t, m.kind === 'weapon' ? 'sword' : 'hanger'); }
+    } catch { fallback(); }
   }
 
   // No picture to be had.
@@ -354,7 +358,7 @@ export class Panel {
   // Once everything on screen is drawn, do the rest, so that scrolling later
   // shows no gaps.
   drawRest() {
-    if (this.app.state.classic) return;
+    if (this.app.stage.none) return;
     clearTimeout(this.resting);
     this.resting = setTimeout(() => {
       for (const i of this.shown) {

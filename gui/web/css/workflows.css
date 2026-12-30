@@ -79,5 +79,6 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; max-hei
 }
 .with-sheet #toasts { left: calc((100vw - var(--sheet)) / 2); max-width: calc(100vw - var(--sheet) - 65px); }
 .toast { pointer-events: none; }
+#frame .toast { align-self: start; }
 #sheet footer p { color: var(--dim); }
 .flat .slots .tile { aspect-ratio: auto; min-height: 86px; }

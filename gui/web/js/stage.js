@@ -248,9 +248,9 @@ export class Stage {
 
   // --- the model ------------------------------------------------------------
 
-  // Fetch first, then swap: the old model stays until the new one is ready.
   async show(id, pid, { largest = 2048 } = {}) {
     this.loading?.abort();
+    const leaving = this.leave(0.42);
     const loading = this.loading = new AbortController();
     const { signal } = loading;
     this.rouse(0.4);
@@ -264,11 +264,11 @@ export class Stage {
       });
       await this.warm(model);
     } catch (e) {
+      model?.dispose();
       if (signal.aborted) return null;
       throw e;
     }
-    if (signal.aborted) { model.dispose(); return null; }
-    await this.leave(0.42);
+    await leaving;
     if (signal.aborted) { model.dispose(); return null; }
     this.enter(model);
     return model;
@@ -286,8 +286,6 @@ export class Stage {
     }
   }
 
-  // Shaders are put together while the old model is still on show, and kept for
-  // the next one.
   async warm(model) {
     const ready = prepare(this.renderer, model, this.camera, this.scene, this.composer.readBuffer);
     this.keepShaders();
@@ -312,19 +310,23 @@ export class Stage {
     this.flow += dt * (0.8 + this.stir * 0.3);
   }
 
-  async leave(seconds) {
+  leave(seconds) {
     const old = this.model;
-    if (!old) return;
+    if (!old) return this.leaving;
     this.point(-1);
+    this.drop();
+    this.spin = 0;
     this.model = null;
     const from = this.shared.uReveal.value, { uWelcome } = this.motes.material.uniforms;
     const guests = uWelcome.value;
-    await this.tween(seconds, (t) => {
+    this.leaving = this.tween(seconds, (t) => {
       this.shared.uReveal.value = from * (1 - t);
       uWelcome.value = guests * (1 - t);
+    }).then(() => {
+      this.mirror.clear();
+      old.dispose();
     });
-    this.mirror.clear();
-    old.dispose();
+    return this.leaving;
   }
 
   clear() {
@@ -369,7 +371,9 @@ export class Stage {
     const u = this.motes.material.uniforms;
     u.uRing.value = ring;
     u.uWelcome.value = this.calm ? 0 : 1;
-    this.tween(1.7, (t) => { shared.uReveal.value = t; }, (x) => 1 - (1 - x) ** 2);
+    this.tween(1.7, (t) => {
+      if (this.model === model) shared.uReveal.value = t;
+    }, (x) => 1 - (1 - x) ** 2);
     this.rouse(1);
   }
 
@@ -414,7 +418,7 @@ export class Stage {
       goal.zoom = 1;
       goal.pitch = 0.05;
     }
-    this.viewName = name;
+    this.onView?.(name);
     if (now) {
       if (!this.away) this.look.at.copy(goal.at);
       this.look.zoom = goal.zoom * 0.94;
@@ -439,7 +443,7 @@ export class Stage {
     c.addEventListener('pointerdown', (e) => {
       if (!this.model) return;
       c.setPointerCapture(e.pointerId);
-      held = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey };
+      held = { id: e.pointerId, x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey };
       this.spin = 0;
       this.touched = this.time;
       c.classList.add('held');
@@ -453,6 +457,7 @@ export class Stage {
         this.goal.at.x -= dx * k;
         this.goal.at.y += dy * k;
         this.bound();
+        this.onView?.('');
       } else {
         this.goal.yaw += dx * 0.0085;
         this.spin = dx * 0.0085;
@@ -460,9 +465,13 @@ export class Stage {
       }
       this.touched = this.time;
     });
-    const drop = () => { held = null; c.classList.remove('held'); };
-    c.addEventListener('pointerup', drop);
-    c.addEventListener('pointercancel', drop);
+    this.drop = () => {
+      if (held && c.hasPointerCapture(held.id)) c.releasePointerCapture(held.id);
+      held = null;
+      c.classList.remove('held');
+    };
+    c.addEventListener('pointerup', this.drop);
+    c.addEventListener('pointercancel', this.drop);
     c.addEventListener('contextmenu', (e) => e.preventDefault());
     c.addEventListener('dblclick', () => { this.goal.yaw = Math.round(this.goal.yaw / (Math.PI * 2)) * Math.PI * 2; this.view('full'); });
     // Zoom towards the pointer, so the wheel alone gets you to any detail.
@@ -484,7 +493,7 @@ export class Stage {
       }
       this.goal.zoom = after;
       this.bound();
-      this.viewName = after < 1.05 ? 'full' : '';
+      this.onView?.(after < 1.05 ? 'full' : '');
       this.touched = this.time;
     }, { passive: false });
   }

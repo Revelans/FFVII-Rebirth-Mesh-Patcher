@@ -27,9 +27,9 @@ def inspect(entry):
                 if mesh["chunk"] >= 0:
                     mesh["pid"] = "%016x" % toc.package_id(mesh["chunk"])
             report["meshes"] = found
+            missing, unknown = deps.missing_imports(toc, deps.installed_ids())
         finally:
             toc.close()
-        missing, unknown = deps.missing_requirements(entry.utoc, deps.installed_ids())
     report.update(missing=missing, unresolved=[f"{i:#x}" for i in sorted(unknown)])
     return report
 

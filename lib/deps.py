@@ -12,10 +12,12 @@ nothing. Only IDs belonging to KNOWN companion mods are reported; the rest are
 exposed for --debug.
 """
 
+from functools import lru_cache
 import glob
 import os
 import struct
 import sys
+import threading
 
 # config lives in the repo root; needed when this file is run directly.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -56,36 +58,57 @@ def _ids(blob):
             for k in range(len(blob) // 12) if blob[k * 12 + 11] == 2}
 
 
-def package_ids(utoc_path):
+def package_ids(utoc_path, *, strict=False):
     """Package chunk IDs in a container, from the .utoc alone (no decompression)."""
     try:
         with open(utoc_path, "rb") as f:
             head = f.read(0x20)
-            if head[:16] != b"-==--==--==--==-":
+            if len(head) < 0x20 or head[:16] != b"-==--==--==--==-":
                 return set()
             hdr_size, n = struct.unpack_from("<2I", head, 0x14)
             f.seek(hdr_size)
             return _ids(f.read(n * 12))
     except OSError:
+        if strict:
+            raise
         return set()
 
 
-def installed_ids():
-    """Every package ID the game can currently load: the game plus ALL mods,
-    including the loader-framework ones the patcher itself skips."""
-    ids = set()
-    for u in glob.glob(os.path.join(config.GAME_PAKS, "*.utoc")):
-        ids |= package_ids(u)
-    for u in glob.glob(os.path.join(config.MODS_DIR, "*", "Content", "Paks",
-                                    "WindowsNoEditor", "*.utoc")):
-        ids |= package_ids(u)
+def _installed_files():
+    yield from glob.glob(os.path.join(config.GAME_PAKS, "*.utoc"))
+    yield from glob.glob(os.path.join(config.MODS_DIR, "*", "Content", "Paks",
+                                     "WindowsNoEditor", "*.utoc"))
     paks = getattr(config, "MODS_PAKS_DIR", "")
     if paks and os.path.isdir(paks):
         for dirpath, _, files in os.walk(paks):
             for f in files:
                 if f.endswith(".utoc"):
-                    ids |= package_ids(os.path.join(dirpath, f))
-    return ids
+                    yield os.path.join(dirpath, f)
+
+
+_index_lock = threading.Lock()
+
+
+@lru_cache(maxsize=1)
+def _index(files):
+    return frozenset(pid for path, _, _ in files for pid in package_ids(path, strict=True))
+
+
+def installed_ids():
+    """Every package ID the game can currently load: the game plus ALL mods,
+    including the loader-framework ones the patcher itself skips."""
+    files = []
+    for path in _installed_files():
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        files.append((path, st.st_size, st.st_mtime_ns))
+    with _index_lock:
+        try:
+            return _index(tuple(sorted(files)))
+        except OSError:
+            return frozenset(pid for path, _, _ in files for pid in package_ids(path))
 
 
 def imported_packages(toc):
@@ -111,7 +134,18 @@ def missing_requirements(utoc_path, avail):
     import iostore
     try:
         toc = iostore.Toc(utoc_path)
-        unresolved = imported_packages(toc) - package_ids(utoc_path) - avail
+    except Exception:
+        return [], set()
+    try:
+        return missing_imports(toc, avail)
+    finally:
+        toc.close()
+
+
+def missing_imports(toc, avail):
+    try:
+        own = {toc.package_id(i) for i in range(toc.n) if toc.chunk_type(i) == 2}
+        unresolved = imported_packages(toc) - own - avail
     except Exception:
         return [], set()
     needs = sorted({KNOWN_COMPANIONS[i] for i in unresolved if i in KNOWN_COMPANIONS})

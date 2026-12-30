@@ -41,6 +41,7 @@ export class Sheet {
     closed?.();
     if (!quietly) {
       this.app.layout();
+      this.app.greet();
       this.trigger?.focus({ preventScroll: true });
     }
   }
