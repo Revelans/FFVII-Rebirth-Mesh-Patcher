@@ -44,21 +44,38 @@ export class Detail {
       if (many) app.turn(step);
       else app.select(group[(group.indexOf(m) + group.length + step) % group.length].id);
     };
-    swap(this.el,
-      (many || group.length > 1) && h('div', { class: 'turner' },
+    const picker = (many || group.length > 1) && h('div', { class: 'turner' },
         h('button', { 'aria-label': 'Previous model', onclick: () => browse(-1) }, icon('left')),
         h('button', { class: 'browse', title: 'Browse models and variants', 'aria-label': 'Browse models and variants', onclick: () => this.browse(group) },
           h('span', {}, many ? model?.label : m.relative),
           h('small', {}, many ? `Models ${app.which + 1}/${m.models.length}` : `Files ${group.indexOf(m) + 1}/${group.length}`), icon('layers')),
-        h('button', { 'aria-label': 'Next model', onclick: () => browse(1) }, icon('right'))),
+        h('button', { 'aria-label': 'Next model', onclick: () => browse(1) }, icon('right')));
+    const classic = app.state.classic;
+    swap(this.el,
+      classic ? h('div', { class: 'section-title' }, 'Mod details',
+        h('small', {}, m.origin ? (m.source === 'made' ? 'Just made' : 'Opened') : 'Installed')) : picker,
       h('div', { class: 'kicker' }, [who, m.state !== 'checking' && KIND[m.kind]].filter(Boolean).join('  \u2022  ')),
       h('h1', { class: m.title.length > 26 ? 'long' : '' }, m.title),
-      line,
+      !classic && line,
       h('div', { class: 'verdict' }, h('i', { class: `orb ${m.state}` }), h('div', {}, head, tail && h('span', {}, `, ${tail}`))),
       (m.detail || this.note) && h('div', { class: 'warn' }, icon('warn'), h('div', {}, m.detail || this.note)),
       m.missing.length > 0 && h('div', { class: 'warn' }, icon('warn'), h('div', {}, `Needs ${m.missing.join(' and ')}, which is not installed. Without it, parts of this mod stay grey.`)),
+      classic && this.properties(m, model, mb, picker),
+      classic && h('div', { class: 'section-title' }, 'Commands'),
       this.actions(m));
+    if (classic && fresh) this.el.scrollTop = 0;
     app.lift();
+  }
+
+  properties(m, model, size, picker) {
+    const row = (name, value) => value && [h('dt', {}, name), h('dd', {}, value)];
+    const format = m.kind === 'framework' ? 'Dresscode framework' : m.format === 'dresscode' ? 'Dresscode' : 'Pak';
+    return h('dl', { class: 'properties' },
+      row('Format', [format, size && h('span', {}, size)]),
+      row('Author', m.author),
+      row('File', h('span', { class: 'filename', title: m.origin_path || m.file }, m.relative.split(/[\\/]/).pop())),
+      row(picker && !model ? 'Source' : 'Model', picker || model?.label),
+      row('Description', m.note && h('div', { class: 'description', tabIndex: 0 }, m.note)));
   }
 
   // With nothing to show yet, the stage says what it is for.
@@ -66,9 +83,9 @@ export class Detail {
     const { app } = this;
     if (app.mods.size || !app.state.can_read) { swap(this.el); return; }
     swap(this.el,
-      h('div', { class: 'kicker' }, 'The stage is yours'),
+      h('div', { class: 'kicker' }, app.state.classic ? 'Mod library' : 'The stage is yours'),
       h('h1', {}, 'Drop a mod here'),
-      h('p', { class: 'invite' }, 'A folder, .zip, .7z or .rar. See it in 3D, fix it for your game, or give it another costume to replace.'),
+      h('p', { class: 'invite' }, app.state.classic ? 'Open a folder, archive or mod file to check compatibility, patch meshes or convert formats.' : 'A folder, .zip, .7z or .rar. See it in 3D, fix it for your game, or give it another costume to replace.'),
       h('div', { class: 'acts' }, h('button', { class: 'soft', onclick: () => app.openMod() }, icon('plus'), 'Open a mod')));
   }
 
@@ -76,7 +93,7 @@ export class Detail {
     const { app } = this;
     app.sheet.open({
       title: 'Models and variants', about: app.at,
-      text: 'Choose a preview. Patching applies to the whole mod file.',
+      text: app.state.classic ? 'Choose a model or file. Patching applies to the whole mod file.' : 'Choose a preview. Patching applies to the whole mod file.',
       body: group.map((m) => [
         h('div', { class: 'source' }, m.relative),
         (m.models.length ? m.models : [{ label: m.title }]).map((model, i) =>
@@ -92,7 +109,7 @@ export class Detail {
     const { app } = this, old = app.state.old_game;
     const disabled = app.job?.state === 'running';
     const button = (glyph, label, onclick, style = 'soft') =>
-      h('button', { class: style, disabled, onclick }, icon(glyph), label);
+      h('button', { class: style, disabled, onclick }, icon(glyph), label, app.state.classic && icon('right'));
     const primary = [], tools = [];
     if (m.state === 'needs_fix') {
       primary.push(button('spark', `${verb(old)} ${m.origin ? 'a copy' : 'mod'}`, () => review(app, false, m), 'main warm'));
@@ -108,7 +125,7 @@ export class Detail {
       if (m.count || m.models.length) tools.push(button('layers', 'Edit parts', () => parts(app, m)));
     }
     tools.push(button('folder', 'Files & details', () => inspectMod(app, m)));
-    return h('div', { class: 'acts' }, primary, h('div', { class: 'tools' }, tools));
+    return h('div', { class: 'acts' }, primary, app.state.classic ? tools : h('div', { class: 'tools' }, tools));
   }
 
   trouble(text) {

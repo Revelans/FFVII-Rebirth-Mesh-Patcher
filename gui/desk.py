@@ -110,7 +110,8 @@ class Desk:
             has_game=patch._game_present(), oodle=config.OODLE_DLL,
             can_read=bool(config.OODLE_DLL), old_game=o["old_game"],
             out_dir=settings.out_dir(o), backups=patch.BACKUP_DIR,
-            old_backups=o["old_backups"], calm=o["calm"], author=o["author"],
+            old_backups=o["old_backups"], author=o["author"],
+            classic=o["classic"], calm=o["calm"],
             effects={k: o[k] for k in settings.STAGE_EFFECTS},
             places=[dict(game=g, file=f) for g, f in WHERE_TO_FIND],
             job=self.jobs.public(),
@@ -118,7 +119,7 @@ class Desk:
             licences=os.path.isfile(settings.LICENCES))
 
     def do_settings(self, args):
-        display = {"calm", *settings.STAGE_EFFECTS}
+        display = {"classic", "calm", *settings.STAGE_EFFECTS}
         changes = {k: v for k, v in args.items() if k == "old_game" or k in display}
         if "forget_backup" in args:
             changes["old_backups"] = [d for d in self.options["old_backups"]
@@ -126,6 +127,8 @@ class Desk:
         if args.get("default") in ("game_dir", "oodle_dll", "out_dir"):
             changes[args["default"]] = ""
         rearrange = bool(changes.keys() - display)
+        if "classic" in changes and self.jobs.public():
+            raise Problem("Wait for the current task to finish before switching modes.", 409)
         if rearrange:
             self.idle(settle=True)
         self.options.update(changes)

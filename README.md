@@ -76,6 +76,12 @@ game update. The tool reports unrecognised layouts as "could not be read".
 
 ## The app
 
+For a simpler view, turn on **Settings → Interface → Classic mode**. The app
+lists mods on the left and shows details and commands on the right. Use ↑ and ↓
+to move through a list, ← and → to switch panes, or **Ctrl+F** to search.
+Classic mode skips 3D previews and animations. Turn it off to return to the
+stage with your effects settings intact.
+
 | To do this | Use |
 |---|---|
 | Update older mods for 1.005 | **Patch · 1.005** → **Patch mods** |

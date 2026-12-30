@@ -221,11 +221,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 or mimetypes.guess_type(name)[0] or "application/octet-stream")
         headers = [("Cache-Control", "no-cache")]
         if name == "index.html":
-            # All scripts at once, rather than each when another asks for it.
-            ahead = "".join(f'<link rel="modulepreload" href="{f}">'
-                            for f in self.server.files if f.endswith(".js")
-                            and not f.endswith("worker.js"))
-            data = data.replace(b"{{ahead}}", ahead.encode())
             data = data.replace(b"{{nonce}}", self.server.nonce.encode())
             headers.append(("Content-Security-Policy",
                             POLICY.format(nonce=self.server.nonce)))

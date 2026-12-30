@@ -39,6 +39,7 @@ DEFAULTS = dict(
     old_game=False,         # playing on 1.004 -- everything runs in reverse
     out_dir="",             # where converted copies of installed mods go
     old_backups=[],         # backup folders of an earlier copy of the tool
+    classic=False,
     calm=False,             # fewer effects
     **dict.fromkeys(STAGE_EFFECTS, True),
     author="",              # who the last Dresscode mod was made by

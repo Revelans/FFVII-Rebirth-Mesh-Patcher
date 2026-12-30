@@ -99,7 +99,14 @@ def material_slots(data, limit=1 << 20):
     end = min(len(data) - 40, start + limit)
     best = []
     o = start
-    while o < end:                          # unaligned: step by single bytes
+    # With at most 65536 imports, every valid negative index ends in FF FF
+    # in little-endian order, even when the table starts on an odd byte.
+    short_imports = n_imp <= 65536 and isinstance(data, (bytes, bytearray))
+    while o < end:
+        if short_imports:
+            o = data.find(b"\xff\xff", o + 2, end + 3) - 2
+            if o < 0:
+                break
         run = []
         p = o
         while p + 40 <= len(data):
@@ -164,13 +171,16 @@ def object_resolver(toc):
     for i in range(toc.n):
         if toc.chunk_ids[i][11] != 2:
             continue
-        z = ZenPackage(toc.read(i))
-        pkg = z.names[z.name & 0x3FFFFFFF]
-        for e in z.exports:
-            if e["gimp"] != cityhash.NULL_INDEX:
-                out[e["gimp"]] = (pkg, e["name"])
-        for n in z.names:
-            if n.startswith("/") and not n.startswith("/Script/"):
-                leaf = n.rsplit("/", 1)[-1]
-                out.setdefault(cityhash.object_id(n, leaf), (n, leaf))
+        index_objects(out, ZenPackage(toc.read(i)))
     return out
+
+
+def index_objects(out, z):
+    pkg = z.names[z.name & 0x3FFFFFFF]
+    for e in z.exports:
+        if e["gimp"] != cityhash.NULL_INDEX:
+            out[e["gimp"]] = (pkg, e["name"])
+    for n in z.names:
+        if n.startswith("/") and not n.startswith("/Script/"):
+            leaf = n.rsplit("/", 1)[-1]
+            out.setdefault(cityhash.object_id(n, leaf), (n, leaf))

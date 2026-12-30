@@ -29,8 +29,8 @@ export class Panel {
       h('header', {},
         h('div', { class: 'brand' }, h('b', {}, 'Mesh Patcher'), h('span', {}, 'FFVII Rebirth')),
         h('button', { class: 'soft add-mod', onclick: () => app.openMod() }, icon('plus'), 'Open mods'),
-        h('button', { class: 'round', title: 'Rescan mods (F5)', 'aria-label': 'Rescan mods', onclick: () => app.act('refresh') }, icon('refresh')),
-        h('button', { class: 'round', title: 'Settings', 'aria-label': 'Settings', onclick: () => app.settings() }, icon('gear'))),
+        h('button', { class: 'round', title: 'Rescan mods (F5)', 'aria-label': 'Rescan mods', onclick: () => app.act('refresh') }, icon('refresh'), h('span', {}, 'Rescan')),
+        h('button', { class: 'round', title: 'Settings', 'aria-label': 'Settings', onclick: () => app.settings() }, icon('gear'), h('span', {}, 'Settings'))),
       this.heroBox,
       h('div', { class: 'find' }, h('label', {}, icon('search'), this.search), this.sortButton),
       this.chips, this.list);
@@ -190,12 +190,12 @@ export class Panel {
     this.visible.clear();
     const section = (name, list) => list.length && [name && h('h3', {}, name),
       h('div', { class: 'grid' }, list.map((m) => this.tile(m)))];
-    const headed = mine.length || dropped.length;
+    const headed = state.classic || mine.length || dropped.length;
     swap(this.list, section('Just made', mine) || [], section('Opened', dropped) || [], section(headed ? 'Installed' : '', installed) || []);
     if (!this.shown.length && mods.size) {
       this.list.append(h('div', { class: 'nothing' }, h('b', {}, 'Nothing matches'), h('button', { class: 'link', onclick: () => this.reset() }, 'Show everything')));
     }
-    for (const id of this.shown) this.watch.observe(this.tiles.get(id));
+    if (!state.classic) for (const id of this.shown) this.watch.observe(this.tiles.get(id));
     this.mark(false);
   }
 
@@ -207,24 +207,33 @@ export class Panel {
   tile(m) {
     let t = this.tiles.get(m.id);
     if (!t) {
-      t = h('button', { class: 'tile', onclick: () => this.app.select(m.id) });
+      t = h('button', { class: this.app.state.classic ? 'mod-row' : 'tile', onclick: () => this.app.select(m.id) });
       t.dataset.id = m.id;
       // Each stands at a place of its own in the stream.
       t.style.setProperty('--drift', `${[...m.id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 101, 7)}%`);
       this.tiles.set(m.id, t);
     }
-    const look = [m.stamp, m.state, m.title, m.who.join(), m.undo, this.app.state.old_game].join('|');
+    const look = [m.stamp, m.state, m.title, m.who.join(), m.undo, m.format, m.kind, this.app.state.old_game].join('|');
     if (t.dataset.look !== look) {
       t.dataset.look = look;
       const picture = t.dataset.pic === m.stamp ? [...t.querySelectorAll('img')] : [];
       const waiting = m.state === 'checking';
       const who = m.who.join(', ') || (!waiting && { textures: 'Textures', other: 'No model', framework: 'Costume menu' }[m.kind]) || '';
-      swap(t, picture, !waiting && !m.models.length && !m.art.length && h('span', { class: 'glyph' }, icon(m.kind === 'framework' ? 'hanger' : 'box')),
-        h('i', { class: `orb ${m.state}` }),
-        h('span', { class: 'cap' }, h('b', {}, m.title), h('span', {}, who)));
       const status = { needs_fix: `Needs ${verb(this.app.state.old_game).toLowerCase()}`, patched: 'Compatible', none: 'No meshes', checking: 'Checking', error: 'Unreadable' };
       t.title = `${m.title} · ${status[m.state]}${m.undo ? ' · Backup available' : ''}`;
       t.setAttribute('aria-label', t.title);
+      if (this.app.state.classic) {
+        const glyph = { costume: 'hanger', weapon: 'sword', textures: 'layers', framework: 'gear' };
+        const format = m.format === 'dresscode' ? 'Dresscode' : 'Pak';
+        const line = [who, !waiting && m.kind !== 'framework' && format, m.undo && 'Backup'].filter(Boolean);
+        swap(t, icon(glyph[m.kind] || 'box'),
+          h('span', {}, h('b', {}, m.title), h('small', {}, line.join(' · '))),
+          h('em', { class: m.state }, m.kind === 'framework' ? 'Framework' : status[m.state]));
+        return t;
+      }
+      swap(t, picture, !waiting && !m.models.length && !m.art.length && h('span', { class: 'glyph' }, icon(m.kind === 'framework' ? 'hanger' : 'box')),
+        h('i', { class: `orb ${m.state}` }),
+        h('span', { class: 'cap' }, h('b', {}, m.title), h('span', {}, who)));
       if (!picture.length) {
         delete t.dataset.pic;
         t.classList.toggle('empty', waiting || m.models.length > 0 || m.art.length > 0);
@@ -237,7 +246,7 @@ export class Panel {
     if (!this.tiles.has(m.id) || !this.shown.includes(m.id)) return;
     const t = this.tile(m);
     if (this.visible.has(m.id)) this.dress(m);
-    if (won) {
+    if (won && !this.app.state.classic) {
       t.classList.remove('won');
       void t.offsetWidth;                     // start the animation over
       t.classList.add('won');
@@ -247,18 +256,36 @@ export class Panel {
 
   working(id) {
     for (const [i, t] of this.tiles) t.classList.toggle('working', i === id);
-    if (id) this.tiles.get(id)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    if (id) this.scrollTo(id);
+  }
+
+  scrollTo(id) {
+    this.tiles.get(id)?.scrollIntoView({ block: 'nearest', behavior: this.app.state.classic ? 'instant' : 'smooth' });
   }
 
   mark(scroll = true) {
-    for (const [i, t] of this.tiles) t.classList.toggle('on', i === this.app.at);
-    if (scroll) this.tiles.get(this.app.at)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    const current = this.shown.includes(this.app.at) ? this.app.at : this.shown[0];
+    for (const [i, t] of this.tiles) {
+      t.classList.toggle('on', i === this.app.at);
+      if (this.app.state.classic) {
+        t.setAttribute('aria-pressed', String(i === this.app.at));
+        t.tabIndex = i === current ? 0 : -1;
+      }
+    }
+    if (scroll) this.scrollTo(this.app.at);
+  }
+
+  focusSelection() {
+    this.list.querySelector('.mod-row[tabindex="0"]')?.focus();
   }
 
   walk(step) {
     const i = this.shown.indexOf(this.app.at);
     const next = this.shown[Math.max(0, Math.min(this.shown.length - 1, i + step))];
-    if (next) this.app.select(next);
+    if (next) {
+      this.app.select(next);
+      if (this.app.state.classic) this.tiles.get(next).focus({ preventScroll: true });
+    }
   }
 
   // --- pictures ------------------------------------------------------------------
@@ -327,6 +354,7 @@ export class Panel {
   // Once everything on screen is drawn, do the rest, so that scrolling later
   // shows no gaps.
   drawRest() {
+    if (this.app.state.classic) return;
     clearTimeout(this.resting);
     this.resting = setTimeout(() => {
       for (const i of this.shown) {

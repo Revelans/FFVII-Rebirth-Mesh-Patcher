@@ -1,6 +1,5 @@
 // The window: a stage with one mod on it, and the panels around it.
 
-import { Stage } from './stage.js';
 import { NoStage } from './nostage.js';
 import { get, post, listen } from './api.js';
 import { Portraits } from './portraits.js';
@@ -21,31 +20,49 @@ class App {
     this.job = null;
     this.at = null;             // the mod on the stage
     this.which = 0;             // and which of its models
-    try { this.stage = new Stage($('stage')); } catch { this.stage = new NoStage(); }
     this.portraits = new Portraits();
-    this.panel = new Panel(this, $('panel'));
     this.detail = new Detail(this, $('detail'), $('views'), $('frame'));
     this.card = new JobCard(this, $('job'));
     this.sheet = new Sheet(this, $('sheet'));
-    addEventListener('resize', () => this.layout());
-    addEventListener('keydown', (e) => this.key(e));
-    this.dropping();
   }
 
   async start() {
+    const initial = await get('state');
+    document.body.classList.toggle('classic', initial.classic);
+    this.panel = new Panel(this, $('panel'));
+    if (!initial.classic) {
+      try {
+        const { Stage } = await import('./stage.js');
+        this.stage = new Stage($('stage'));
+      } catch {
+        this.toast('3D preview unavailable. Mod tools are still available.');
+      }
+    }
+    this.stage ||= new NoStage();
+    addEventListener('resize', () => this.layout());
+    addEventListener('keydown', (e) => this.key(e));
+    this.dropping();
     await listen((e) => this.hear(e));
-    const state = await this.ask();
+    const state = await this.ask(initial);
     this.layout();
     document.body.classList.add('awake');
     if (!state.can_read) setup(this);
-    if (state.job) this.hear({ kind: 'job', job: state.job });
+    if (state.job && !this.job) this.hearJob(state.job);
     this.act('awake');
-    if (this.stage.none) this.toast('3D preview unavailable. Mod tools are still available.');
+  }
+
+  reloadInterface() {
+    const { at, which, panel } = this;
+    sessionStorage.setItem('modView', JSON.stringify({
+      at, which, filter: panel.filter, newest: panel.newest,
+      search: panel.search.value, scroll: panel.list.scrollTop,
+    }));
+    location.reload();
   }
 
   // Everything there is to know. Afterwards the app tells what changes.
-  async ask() {
-    const state = await get('state');
+  async ask(initial) {
+    const state = initial && !initial.job ? initial : await get('state');
     this.setState(state);
     await this.askMods();
     return state;
@@ -86,7 +103,7 @@ class App {
     }
     this.state = state;
     this.count();
-    const calm = state.calm || matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const calm = state.classic || state.calm || matchMedia('(prefers-reduced-motion: reduce)').matches;
     document.body.classList.toggle('calm', calm);
     this.stage.configure(calm, state.effects);
     this.panel.hero();
@@ -98,10 +115,20 @@ class App {
     this.mods = new Map(mods.map((m) => [m.id, m]));
     this.count();
     this.panel.hero();
+    const view = JSON.parse(sessionStorage.getItem('modView'));
+    if (view) {
+      sessionStorage.removeItem('modView');
+      this.panel.filter = view.filter;
+      this.panel.newest = view.newest;
+      this.panel.search.value = view.search;
+    }
     this.panel.fill();
-    if (this.at && !this.mods.has(this.at)) this.select(null);
+    if (view && this.mods.has(view.at)) {
+      this.select(view.at, this.mods.get(view.at).models[view.which] ? view.which : 0);
+    } else if (this.at && !this.mods.has(this.at)) this.select(null);
     else this.detail.show();
     this.greet();
+    if (view) this.panel.list.scrollTop = view.scroll;
     if (!this.state.counts.checking) this.panel.drawRest();
   }
 
@@ -142,6 +169,7 @@ class App {
   }
 
   async present() {
+    if (this.state.classic) return;
     const { mod } = this;
     const model = mod?.models[this.which];
     this.detail.trouble('');
@@ -232,7 +260,11 @@ class App {
       }
     }
     this.card.show(job);
-    if (running !== this.busy) { this.busy = running; this.detail.show(); }
+    if (running !== this.busy) {
+      this.busy = running;
+      this.sheet.body?.dispatchEvent(new CustomEvent('busy'));
+      this.detail.show();
+    }
   }
 
   // --- asking the app to do something ---------------------------------------
@@ -272,6 +304,7 @@ class App {
   // --- the frame ------------------------------------------------------------
 
   layout() {
+    if (this.state?.classic) return;
     const w = innerWidth, height = innerHeight;
     const panel = $('panel').getBoundingClientRect(), left = panel.right;
     const open = !$('sheet').hidden;
@@ -300,14 +333,15 @@ class App {
   // The words move up by whatever the card needs beyond the buttons' place.
   lift() {
     const card = $('job'), shown = !card.hidden;
+    document.body.classList.toggle('with-job', shown);
+    if (this.state?.classic) return;
     const acts = $('detail').querySelector('.acts');
     const need = shown ? card.offsetHeight + 18 - (acts?.offsetHeight ?? 0) : 0;
-    document.body.classList.toggle('with-job', shown);
     $('detail').style.setProperty('--lift', `${Math.max(0, need)}px`);
   }
 
   key(e) {
-    if (document.querySelector('dialog[open]')) return;
+    if (!this.state || document.querySelector('dialog[open]')) return;
     if (e.key === 'F5' || (e.ctrlKey && e.key === 'r')) {
       e.preventDefault();
       this.act('refresh');
@@ -316,11 +350,36 @@ class App {
     if (e.ctrlKey && e.key === 'f') { e.preventDefault(); this.panel.search.focus(); return; }
     if (e.key === 'Escape') {
       if (this.sheet.isOpen) this.sheet.close();
+      else if (this.state.classic && !$('job').hidden && !this.busy) this.card.hide();
+      else if (this.state.classic && e.target.closest('#detail')) this.panel.focusSelection();
       else if (this.panel.search.value) this.panel.reset();
       else document.activeElement?.blur();
       return;
     }
-    if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) || this.sheet.isOpen) return;
+    if (this.sheet.isOpen) return;
+    if (this.state.classic && e.target === this.panel.search && this.panel.shown.length
+        && (e.key === 'ArrowDown' || e.key === 'Enter')) {
+      e.preventDefault();
+      this.select(this.panel.shown[0]);
+      this.panel.focusSelection();
+      return;
+    }
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName)) return;
+    if (this.state.classic && e.key.startsWith('Arrow') && this.mod) {
+      e.preventDefault();
+      const commands = [...$('detail').querySelectorAll('.acts button:enabled')];
+      const current = commands.indexOf(e.target);
+      if (e.key === 'ArrowLeft') this.panel.focusSelection();
+      else if (e.key === 'ArrowRight') {
+        if (!$('job').hidden) $('job').querySelector('button:enabled')?.focus();
+        else commands[0]?.focus();
+      } else {
+        const step = e.key === 'ArrowDown' ? 1 : -1;
+        if (current < 0) this.panel.walk(step);
+        else commands[(current + step + commands.length) % commands.length].focus();
+      }
+      return;
+    }
     const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -this.panel.columns, ArrowDown: this.panel.columns }[e.key];
     if (step) { e.preventDefault(); this.panel.walk(step); }
     if (e.key === '[' || e.key === ']') this.turn(e.key === ']' ? 1 : -1);

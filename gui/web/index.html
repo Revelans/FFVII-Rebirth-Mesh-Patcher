@@ -9,7 +9,7 @@
 <link rel="preload" href="fonts/marcellus.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/app.css">
 <link rel="stylesheet" href="css/workflows.css">
-{{ahead}}
+<link rel="stylesheet" href="css/classic.css">
 <script type="importmap" nonce="{{nonce}}">{"imports":{"three":"./vendor/three/three.module.min.js"}}</script>
 <script type="module" src="js/main.js"></script>
 </head>
@@ -20,6 +20,15 @@
 <main id="detail"></main>
 <nav id="views" aria-label="View"></nav>
 <aside id="panel" class="glass" aria-label="Your mods"></aside>
+<footer id="shortcuts" aria-label="Keyboard shortcuts">
+  <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span>
+  <span><kbd>←</kbd><kbd>→</kbd> Switch pane</span>
+  <span><kbd>[</kbd><kbd>]</kbd> Change model</span>
+  <span><kbd>Ctrl</kbd><kbd>F</kbd> Search</span>
+  <span><kbd>F5</kbd> Rescan</span>
+  <span><kbd>Esc</kbd> Back</span>
+  <span>Classic mode</span>
+</footer>
 <section id="sheet" class="glass" hidden></section>
 <section id="job" class="glass" role="status" hidden></section>
 <div id="toasts" role="alert"></div>

@@ -6,6 +6,14 @@ const row = (title, text, ...buttons) => h('div', { class: 'row' }, h('div', {},
 const soft = (text, fn) => h('button', { class: 'soft', onclick: fn }, text);
 
 export function settings(app) {
+  const classic = toggle('Classic mode', app.state.classic, async (on) => {
+    classic.disabled = true;
+    const state = await app.act('settings', { classic: on });
+    if (state?.classic === on) return app.reloadInterface();
+    classic.setAttribute('aria-checked', String(app.state.classic));
+    classic.disabled = !!app.busy;
+  });
+  classic.disabled = !!app.busy;
   const fill = () => {
     const s = app.state;
     const body = app.sheet.body;
@@ -26,6 +34,8 @@ export function settings(app) {
       return row(title, hint, button);
     };
     swap(app.sheet.body,
+      h('h4', {}, 'Interface'),
+      row('Classic mode', 'Use a text list without 3D previews or animation. Switching reloads the window and keeps your open mods.', classic),
       h('h4', {}, 'Target game version'),
       h('div', { class: 'either' }, version(false), version(true)),
       h('p', { class: 'setup' }, 'Switching targets only rescans your mods. Unpatch converts newer meshes for 1.004. Restore puts back the files saved before a change.'),
@@ -36,9 +46,11 @@ export function settings(app) {
       row('Originals are kept in', path(s.backups), soft('Open', () => app.act('open', { what: 'backups' }))),
       s.old_backups.map((d) => row('Also looks for originals in', path(d), soft('Forget', () => set({ forget_backup: d })))),
       row('Used an earlier version?', 'Point the app at its folder and it can undo what that one fixed.', soft('Add', () => ask('backup'))),
-      h('h4', {}, 'Stage'),
-      row('Fewer effects', app.stage.none ? 'Reduce window animations.' : 'Pause motion and skip the effects below. Your choices are saved.',
-        toggle('Fewer effects', s.calm, (on) => set({ calm: on }))),
+      !s.classic && [
+        h('h4', {}, 'Stage'),
+        row('Fewer effects', app.stage.none ? 'Reduce window animations.' : 'Pause motion and skip the effects below. Your choices are saved.',
+          toggle('Fewer effects', s.calm, (on) => set({ calm: on }))),
+      ],
       !app.stage.none && [
         !s.calm && calm && h('p', { class: 'setup' }, 'Your system has reduced motion on. Stage effects are paused.'),
         effect('currents', 'Lifestream currents', 'Strands of light rise from the ring.'),
@@ -53,6 +65,7 @@ export function settings(app) {
         s.licences && [' · ', h('button', { class: 'link', onclick: () => app.act('open', { what: 'licences' }) }, 'Licences')]));
   };
   app.sheet.open({ title: 'Settings' });
+  app.sheet.body.addEventListener('busy', () => { classic.disabled = app.busy; });
   fill();
 }
 

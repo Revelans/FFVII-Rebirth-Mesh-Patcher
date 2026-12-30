@@ -37,9 +37,8 @@ class Unreadable(Exception):
     """This package holds a mesh we cannot describe -- reported, never guessed."""
 
 
-def _slot_table(data, toc):
+def _slot_table(data, resolve):
     """{slot index: (slot name, material package)} for one mesh package."""
-    resolve = matpack.object_resolver(toc)
     out = {}
     for i, (slot, imp, _off) in enumerate(matpack.material_slots(data)):
         target = resolve.get(imp)
@@ -137,6 +136,27 @@ def wanted(mesh, off):
     return out
 
 
+def _mesh_index(toc):
+    chunks, resolve = [], {}
+    for i in range(toc.n):
+        if toc.chunk_ids[i][11] != 2:
+            continue
+        try:
+            pkg = zen.ZenPackage(toc.read(i, toc.block_size))
+        except Exception:
+            try:
+                pkg = zen.ZenPackage(toc.read(i))
+            except Exception:
+                continue
+        if any(e["cls"] == skm.SKELETAL_MESH for e in pkg.exports):
+            chunks.append(i)
+        try:
+            matpack.index_objects(resolve, pkg)
+        except Exception:
+            continue
+    return chunks, resolve
+
+
 def read_container(toc):
     """
     Every skeletal mesh in a container, described as parts.
@@ -148,15 +168,12 @@ def read_container(toc):
     odd one is still worth working on.
     """
     out = []
-    for i in range(toc.n):
-        if toc.chunk_ids[i][11] != 2:          # package chunks only
-            continue
+    chunks, resolve = _mesh_index(toc)
+    for i in chunks:
         try:
             data = toc.read(i)
             pkg = zen.ZenPackage(data)
         except Exception:
-            continue
-        if not any(e["cls"] == skm.SKELETAL_MESH for e in pkg.exports):
             continue
         path = toc.paths.get(i) or f"chunk {i}"
         try:
@@ -164,7 +181,7 @@ def read_container(toc):
         except Exception:
             package = ""
         try:
-            slots = _slot_table(data, toc)
+            slots = _slot_table(data, resolve)
         except Exception:
             slots = {}
         offset = pkg.export_data_start()
