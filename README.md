@@ -10,10 +10,9 @@ mod built against the old layout. The symptom depends on the mod:
 - **A standalone pak mod** that replaces a character directly — it may or may not
   crash, but its textures and shading come out wrong.
 
-Same underlying cause, so the same fix: this rewrites the affected models into
-the format the current game expects. One tool handles them all — costume mods
-and pak mods, anything containing a skeletal mesh. It is not a
-general-purpose mod fixer.
+The patcher converts supported costume and weapon meshes to the format your
+game expects. It checks mesh compatibility, so a mod can still need other
+files or fixes even when its meshes are compatible.
 
 **Dresscode itself now has an official V1.005 update** from its author, so this
 tool no longer patches Dresscode — install that release directly if the menu
@@ -23,24 +22,25 @@ crashes. This patcher is for the costume and weapon mods that still need it.
 
 ## Quick start
 
-**On Windows, use the app.** There is nothing to install: download
-`FFVII-Rebirth-Mesh-Patcher-v….exe` (some sites carry it as a `.zip` — unpack
-it), put it in any folder and open it.
+**On Windows**, get the `.exe` or the ZIP ending in `-app.zip` from
+[Releases](https://github.com/Revelans/FFVII-Rebirth-Mesh-Patcher/releases).
+The ZIP contains the app and `README.txt`. Extract it, close the game and
+open the EXE. If prompted for [Oodle](#setup), choose **Look for it on this computer**.
 
-1. It lists the mods in your game, shows each one in 3D and says which are
-   broken.
-2. Choose **Patch · 1.005** or **Unpatch · 1.004** for your game version.
-   Switching targets only rescans the list.
-3. Choose **Patch mods** or **Unpatch mods**, review the selection, then
-   press the button showing how many mods will change.
-4. For a download, choose **Open mods** or drop its folder or archive on the window.
+1. Choose **Patch · 1.005** or **Unpatch · 1.004** to match your game.
+   Switching versions only rescans the list.
+2. Installed mods appear automatically. Use **Find game folder** if necessary.
+   For downloads, choose **Open mods** or drop the whole folder or archive
+   on the window.
+3. Select **Patch mods** or **Unpatch mods** and review the checked mods.
+   **In place** backs up the originals. **Save copies** creates files you
+   install yourself.
+4. Confirm with the button showing the mod count. To undo an in-place change,
+   select the same version and choose **Restore**.
 
-The first time, it may tell you that one file is missing. That is the Oodle
-library, which can't be included, and the app offers to look for it on your
-computer. [Setup](#setup) lists games that have it.
-
-[More about the app](#the-app) is further down. The same work can be done from
-the command line, which is the way to go on Linux:
+See [The app](#the-app) for previews, variants and conversions. For the
+command line, use the scripts ZIP or the repository. On [Linux](#linux),
+start with the full repository if you need to build linoodle.
 
 ### With Python
 
@@ -48,14 +48,16 @@ the command line, which is the way to go on Linux:
    ticking **"Add python.exe to PATH"** if the installer offers it. If
    `python` isn't recognised afterwards, try `py` instead — see
    [Troubleshooting](#troubleshooting).
-2. **Extract this tool**, open a terminal in its folder (type `cmd` in File
-   Explorer's address bar), and run `pip install numpy`. Once, ever.
-3. **Drag your mod folder — or its `.zip` — onto `patch.py`.** It lists what it
-   found and offers to fix it, writing patched copies into a `Patched Mods`
-   folder beside the original. Your files are not touched.
+2. **Extract this tool**, open a terminal in the folder containing `patch.py`
+   and run `python -m pip install numpy`. On Windows, type `cmd` in File
+   Explorer's address bar to open a terminal there.
+3. **Close the game.** Use `patch.py` for 1.005. For 1.004, substitute
+   [`unpatch.py`](#going-the-other-way-unpatchpy) in the commands below.
 
-Mods already installed in the game? Run `python patch.py --all` instead: it
-finds them and patches in place, keeping backups.
+For installed mods, run `python patch.py --list` to check them, then
+`python patch.py --all` to fix the affected mods in place with backups.
+On Windows, drag a downloaded folder or ZIP onto `patch.py` to save copies
+in `Patched Mods` beside the download.
 
 The first run may ask you for an Oodle DLL — [Setup](#setup) explains where to
 get one.
@@ -82,6 +84,10 @@ to move through a list, ← and → to switch panes, or **Ctrl+F** to search.
 Classic mode skips 3D previews and animations. Turn it off to return to the
 stage with your effects settings intact.
 
+To keep 3D previews with fewer effects, open **Settings → Stage**. Use
+**Fewer effects** or turn off individual effects such as **Model shadows**
+and **Ground shadow**.
+
 | To do this | Use |
 |---|---|
 | Update older mods for 1.005 | **Patch · 1.005** → **Patch mods** |
@@ -90,11 +96,30 @@ stage with your effects settings intact.
 | Work on a single mod | Select its tile and use the buttons below the title |
 | Check mesh compatibility, missing files or the source location | **Files & details** |
 | Choose which model or file to preview | Open the selector above the title or use its arrows |
+| See a costume in motion | Choose **Poses & animations** on the 3D stage |
 | Replace another costume or weapon | **Change slot**, then choose one or more targets |
 | Use a Dresscode mod without the menu | **Convert to pak** |
 | Make a menu mod from paks | **Convert to Dresscode** |
 | Hide or bring back a hat, coat or buckle | **Edit parts**, then **Save edited copy** |
 | Check the latest output, warnings or errors | **Last result** → **View log** when available |
+
+**Poses & animations** uses the character's own body animations from your
+installed game. It appears for compatible Cloud, Barret, Tifa, Aerith,
+Red XIII and Yuffie costumes. The available moves depend on the game files
+and the model's skeleton. Pick a still pose or play a loop at 0.25× to 2×
+speed. Drag the slider to pause, then switch to another outfit that supports
+that move to compare the same point in the loop. The curved arrow returns to
+**Relaxed**. Walking and running stay in place.
+
+**In battle**, **On guard**, **Battle stance** and **Guard** show the
+character's default weapon when available. The sword button toggles weapons
+for all battle previews together. Outside combat, Tifa's gloves, Barret's
+gun arm and Red XIII's collar each have a separate setting. These choices
+last for the session.
+
+The app reads weapons and animations from your game on demand.
+It doesn't bundle those assets or write them to your mods. The preview
+doesn't simulate cloth, hair or facial animation.
 
 **In place** updates the selected files and saves originals first. Close the
 game before applying changes. Unpacked folders keep their own
@@ -102,9 +127,10 @@ game before applying changes. Unpacked folders keep their own
 them. **Unpatch** converts meshes for 1.004 even if you have no backups.
 **Restore** replaces files with saved originals, which may need patching again.
 
-**Save copies** leaves the source untouched. Archives always use this mode.
-Choose a location before saving. Other variants in the same download keep
-their existing mesh layouts, so check each one before installing it.
+**Save copies** leaves the source untouched. Archives and protected folders
+always use this mode. Check **New folder** before saving. Unchecked variants
+in the same download keep their existing mesh layouts, so check each one
+before installing it.
 Conversions, slot changes and part edits also create separate copies beside
 the download or, for installed mods, in the output folder set in Settings.
 
@@ -121,66 +147,62 @@ menu** rebuilds that menu. Turn it off to edit the new listing.
   for mods again.
 - **Coming from the command line?** Settings → **Used an earlier version?** Point
   the app at that folder and it can undo what was fixed from there.
-- **Its own folder** is `%LOCALAPPDATA%\FFVII Rebirth Mesh Patcher`. It holds the
-  settings, the pictures and, in `backups\`, the originals of the mods it fixed.
-  Keep it for as long as you may want to undo something.
-- **"Windows protected your PC"** appears because the app isn't signed, so
-  Windows can't say who made it. **More info** → **Run anyway** starts it. If you
-  would rather not, the source does the same: `pip install -r
-  requirements-app.txt`, then `python app.py`.
-- **The app itself works offline** and sends nothing anywhere.
-- It needs Windows 10 or 11 and Microsoft's WebView2, which Windows 11 has. If it
-  is missing, the app says so and opens Microsoft's download page.
+- **Installed mod backups** are in `backups\` for Patch and `unpatch_backups\`
+  for Unpatch. The EXE normally uses `%LOCALAPPDATA%\FFVII Rebirth Mesh Patcher`,
+  but reuses an existing backup folder beside the EXE. Running from source
+  uses the project folder. Check **Settings → Files → Originals are kept in**
+  for the active location.
+- **Requirements** include Windows 10 or 11 and Microsoft WebView2. The app
+  processes mods locally and can run offline. See [Running from source](#running-from-source)
+  for the Python app and the optional animation helper.
 
 ---
 
 ## Setup
 
-The app finds everything below by itself and shows it in its settings. For the
-command line there is normally nothing to configure either. Run this in the
-tool's folder:
+Check the detected game and Oodle paths in **Settings**. For the command
+line, run this in the tool's folder.
 
 ```
 python patch.py --list
 ```
 
-It finds the game and everything else on its own:
+Example output
 
 ```
   Game   (detected):  C:\Program Files (x86)\Steam\steamapps\common\FINAL FANTASY VII REBIRTH
   Oodle  (detected):  C:\Program Files (x86)\Steam\steamapps\common\SomeGame\oo2core_9_win64.dll
 ```
 
-**The game** is found either by Steam's library list, or by noticing the tool is
-sitting inside the game folder — so dropping it anywhere under the install works
-too, whether that's the base game folder or `End\Mods\`.
+**Game folder.** The tool checks its parent folders and Steam libraries.
+If detection fails, use **Find game folder** in the app. For the scripts,
+create `config_local.py` beside `config.py` and set `GAME_DIR` to the folder
+containing `End`. You can also specify the Oodle path here. Omit either
+line to keep automatic detection for that setting.
+
+```python
+GAME_DIR = r"D:\Games\FINAL FANTASY VII REBIRTH"
+OODLE_DLL = r"D:\Games\ELDEN RING\Game\oo2core_6_win64.dll"
+```
 
 **The Oodle library** decompresses mod files. Rebirth builds it into its
 executable and it can't be bundled here, but it ships as a loose
 `oo2core_*_win64.dll` with a number of games — you need **oo2core_6 or newer**.
-The tool searches beside itself, then your Steam, Epic and GOG games and any
-Unreal Engine install.
+The tool checks its own folder, Steam libraries and common locations for
+Epic, GOG, Xbox and Unreal Engine installations.
 
-Games known to ship one (search the folder for `oo2core` — the name and
-location vary):
+The app suggests searching these games for `oo2core`.
 
 - **Final Fantasy VII Remake**
-- **Armored Core VI: Fires of Rubicon**
 - **DOOM Eternal**
 - **Death Stranding Director's Cut**
 - **ELDEN RING**
-- **ELDEN RING NIGHTREIGN**
 - **Indiana Jones and the Great Circle**
-- **Need for Speed Heat**
-- **SMITE**
-- **Star Wars Jedi: Survivor**
-- **Warhammer 40,000: Darktide**
 
-If you have none of those, **Unreal Engine ships one** and is free from the
-Epic Games Launcher — a large download for one file, but it always works. Take
-the copy under a **`win-x64`** folder, never `win-x86`.
+For Unreal Engine installations with an unversioned `oo2core.dll`, choose
+the **`win-x64`** copy. Use a library from a trusted installation.
 
-When the tool can't find one it asks:
+If the command line can't find Oodle, it prompts for a file.
 
 ```
   Drag the file onto this window and press Enter, or paste its path.
@@ -194,11 +216,11 @@ Dragging the DLL onto the window pastes its path, and it is copied next to
 
 ## Linux
 
-The app is for Windows only so far; the command line runs on both.
-
-In order to run on Linux you need [linoodle](https://github.com/McSimp/linoodle),
-which is fetched at build time. Needs `cmake`, `g++`, and `git`.
-Build once:
+Use the Python scripts on Linux. To load a Windows Oodle DLL you also need
+[linoodle](https://github.com/McSimp/linoodle). Start from a checkout of
+the full repository. The packaged scripts and `-github.zip` omit
+`third_party/CMakeLists.txt`. Install CMake, g++ and Git, then run the
+following from the repository root. CMake fetches linoodle on the first run.
 
 ```
 cmake -S third_party -B third_party/build -DCMAKE_BUILD_TYPE=Release
@@ -210,8 +232,8 @@ cmake --build third_party/build --target linoodle
 `patch.py`, and it loads directly -- no linoodle, no cmake. Credit to riffews
 on Nexus Mods for the workaround.
 
-Only Steam is found automatically on Linux. For anything else, point
-`OODLE_DLL` in `config.py` at the DLL yourself.
+For a non-Steam install, set `GAME_DIR` and `OODLE_DLL` as needed in
+[`config_local.py`](#setup), using Linux paths.
 
 ---
 
@@ -219,11 +241,11 @@ Only Steam is found automatically on Linux. For anything else, point
 
 ### Drag and drop
 
-**Drag mod folders — or `.zip`/`.7z`/`.rar` archives — onto `patch.py`.** No
-terminal, no flags. It lists what it found, then patches into a `Patched Mods`
-folder beside the original; your originals are never touched. Drop as many as
-you like at once — nested archives and multi-mod folders are unpacked, and
-`.7z`/`.rar` need nothing installed.
+**On Windows, drag downloaded folders or archives onto `patch.py`.** Review
+the list and confirm to write copies in `Patched Mods` beside each download.
+Nested archives and multi-mod folders are supported. ZIP files normally
+open directly. For `.7z` and `.rar` the tool tries `tar` and then 7-Zip.
+If extraction fails, unpack the download first.
 
 Naming is handled for you: the three mod files keep their exact names, and a
 Dresscode mod's folder is renamed to match its `.uplugin` when a download
@@ -235,20 +257,21 @@ copy.
 
 ### From the command line
 
-Install your mods as normal first, then:
+For installed mods, use the name shown by `--list` in place of `ModName`.
+Keep the quotes if the name contains spaces.
 
-```
-python patch.py --list      show every mod and whether it needs fixing
-python patch.py --all       patch everything that needs it
-python patch.py ModName     patch one mod, by its folder or .utoc name
-```
+| Task | Command |
+|---|---|
+| Check installed mods | `python patch.py --list` |
+| Fix all affected mods | `python patch.py --all` |
+| Fix one mod | `python patch.py "ModName"` |
 
 It scans two places: `End\Mods\` (mods installed through the FF7RML mod
 loader, which is what Dresscode uses) and `End\Content\Paks\~mods\` (pak mods
 the game loads directly). Mods in the first are named by their folder; mods in
 the second by their `.utoc` filename, shown with a `(~mods)` tag.
 
-Example:
+Example output (abbreviated)
 
 ```
   Game   (detected):  C:\...\steamapps\common\FINAL FANTASY VII REBIRTH
@@ -256,36 +279,36 @@ Example:
   Mods   :            C:\...\FINAL FANTASY VII REBIRTH\End\Mods
 
   Dresscode  (the base mod, by YIISx)
-    [ok]  installed -- not patched by this tool
-          If Dresscode itself crashes, get the author's official
-          V1.005 release.
+    [ok]  installed -- not patched by this tool (it has its own official updates)
 
   Mods with character meshes
-    [ok]  ExampleOutfit              patched         1 mesh
-    [!!]  AnotherOutfit              needs patching  1 mesh
+    [ok]  ExampleOutfit              patched         1 mesh  (Mods)
+    [!!]  AnotherOutfit              needs patching  1 mesh  (~mods)
 
   No character meshes -- unaffected by V1.005
-    SomeOtherMod
+    [--]  SomeOtherMod  (Mods)
 
   1 mod needs patching:  AnotherOutfit
   Run:  python patch.py --all
 ```
 
-| marker | meaning |
+| Mesh status | Meaning |
 |---|---|
-| `[ok]` | already in the new format — nothing to do |
-| `[!!]` | still in the old format — this is what gets fixed |
+| `[ok]` | already compatible with the selected game version |
+| `[!!]` | needs conversion to the selected version |
 | `[--]` | no character meshes — unaffected by V1.005 |
 | `[??]` | could not be read — run with `--debug` |
 
 ### Undo
 
-Every mod is backed up to `backups/<ModName>/` before anything is written.
+For installed mods, `patch.py` saves originals under `backups/<ModName>/`
+before an in-place change. Existing backups are kept. Restore uses those
+saved files, so check the backup if you've since installed a newer mod.
 
-```
-python patch.py --restore --all       put everything back
-python patch.py --restore ModName     put one mod back
-```
+| Task | Command |
+|---|---|
+| Restore one mod | `python patch.py --restore "ModName"` |
+| Restore all backed-up mods | `python patch.py --restore --all` |
 
 Only mod files are ever modified. Pak mods sit inside the game folder, under
 `End\Content\Paks\~mods\`, but the game's own files in `Paks\` are never
@@ -293,18 +316,20 @@ touched.
 
 ### Mods that aren't installed
 
-The tool also works on any folder of mods. This needs only the Oodle DLL, not
-the game, so it runs on a machine without FFVII Rebirth installed:
+Use `--path` on an unpacked folder. This requires Oodle and works without
+a game installation. Replace the example paths with your own.
 
-```
-python patch.py --path "D:\my mods"                  list that folder
-python patch.py --path "D:\my mods" --all            patch it in place
-python patch.py --path "D:\my mods" --out "D:\send"  patched COPIES to --out,
-                                                     originals left untouched
-```
+| Task | Command |
+|---|---|
+| Check the folder | `python patch.py --path "D:\my mods"` |
+| Save changed files separately | `python patch.py --path "D:\my mods" --all --out "D:\send"` |
+| Patch in place | `python patch.py --path "D:\my mods" --all` |
+| Restore from `_patch_backups\` inside that folder | `python patch.py --path "D:\my mods" --restore --all` |
 
-In-place patches back up to a `_patch_backups\` folder inside the folder itself;
-`python patch.py --restore --all --path "D:\my mods"` puts them back.
+`--out` needs `--all` or a mod name and writes only the changed mods' `.utoc`,
+`.ucas` and `.pak` files into one directory. Use a separate empty folder.
+Choosing the original directory counts as an in-place change. To preserve
+the full folder layout, use drag and drop or **Save copies** in the app.
 
 ### Other options
 
@@ -322,15 +347,16 @@ Still on game version 1.004, or rolled back to it? `unpatch.py` converts mods
 exactly the same way — drag a mod folder or archive onto it and you get an
 `Unpatched Mods` copy beside the original, or use the same flags:
 
-```
-python unpatch.py --list              show every mod and whether it needs it
-python unpatch.py --all               unpatch everything that needs it
-python unpatch.py --path "D:\mods" --out "D:\send"   copies, originals kept
-```
+| Task | Command |
+|---|---|
+| Check installed mods for 1.004 | `python unpatch.py --list` |
+| Convert affected installed mods in place | `python unpatch.py --all` |
+| Save 1.004 copies from a folder | `python unpatch.py --path "D:\mods" --all --out "D:\send"` |
 
-**Every `patch.py` command works on `unpatch.py` unchanged.** The only
-difference is that backups go to `unpatch_backups\` (or `_unpatch_backups\`
-for folder drops), and each tool's `--restore` undoes its own work.
+Use `python unpatch.py --restore --all` to undo in-place changes to
+installed mods. Each tool restores its own backups. `unpatch.py` uses
+`unpatch_backups\` for installed mods and `_unpatch_backups\` for
+in-place changes to other folders.
 
 ---
 
@@ -349,16 +375,21 @@ Drop a mod folder or archive onto `convert.py`, or run:
 python convert.py "D:\mods\Some Mod"
 ```
 
-Originals are never touched; everything new is written beside them.
+Converted mods go beside the source. **If asked to patch before converting,
+pressing Enter accepts the default Yes.** This updates the source meshes
+in place for 1.005 and saves originals in `_patch_backups\`. Choose **N**
+to keep the source meshes unchanged. You can patch the converted copy
+afterwards. `--yes` skips that optional patch and converts the meshes as-is.
 
 ### Dresscode → paks
 
 Nothing to organize — point it at the mod folder (the one holding the
 `.uplugin`) and every outfit becomes its own pak, menu variants become
-`Optional` paks, and a `dresscode.json` and `dresscode.bin` are written
-beside them. Weapons-menu rows convert too, one pak each. Those two remember
-the original, so converting the folder back later rebuilds it exactly. **Leave
-both where they are** if you ever want the round trip.
+`Optional` paks. Weapons-menu rows can also become paks. Keep
+`dresscode.json` and any `dresscode.bin` with the output. The converter
+can restore the original menu when the record is complete and still
+matches the outfits and variants. Editing the listing or removing a required
+file can cause it to build a new menu instead.
 
 ### Paks → Dresscode: how to organize the folder
 
@@ -395,9 +426,9 @@ Habits that save trouble:
   often arrive wrapped in `~mods\` or `Content\Paks\WindowsNoEditor\`.
 - **Nothing loose at the top** but `icon.png`, `dresscode.json` and
   `dresscode.bin`.
-- **None of it is required.** Paks are found however deep they sit, and those
-  wrappers are ignored when naming tiles — an untouched download converts
-  fine.
+- **Try the download as-is first.** The converter searches subfolders and
+  ignores common wrappers when naming tiles. If it can't tell which paks
+  belong together, use the layout above.
 
 **Whole costume, or a change to one?** A whole costume replaces the model — a
 different body, a hairstyle, a part modelled away — and goes under
@@ -414,9 +445,6 @@ says so.
 | a weapon mod, with no costume in it | the weapon paks, loose in the folder | one WEAPONS-menu tile each |
 | a recolour, with no model of its own | each colour in its own folder | a tile per colour, on the costume they were made for — needs the game installed |
 
-Pre-V1.005 mods are caught for you: `convert.py` says so before doing anything
-and offers to patch them right there, backups kept.
-
 ### Making your own tiles
 
 Option paks don't become tiles on their own, because **tiles don't stack in
@@ -425,11 +453,11 @@ normal colour, as the second tile replaces the first. So you say which
 combinations you want. (Weapon paks are the exception: their tiles stand
 alone, so those entries are written for you.)
 
-Open `dresscode.json`, find the `"variants"` list, and give each look one
-entry:
+Open `dresscode.json` and find `"variants"`. Replace just the list after
+that key, keeping the rest of the file. Give each look one entry.
 
 ```json
-"variants": [
+[
   { "name": "No Hat", "parts": ["No_Hat_P"] },
   { "name": "Red",    "parts": ["Red_Recolor_P"] }
 ]
@@ -440,7 +468,7 @@ One entry = one tile. `"name"` is what the tile says in the menu,
 red AND hatless tile, copy an entry and list both paks:
 
 ```json
-"variants": [
+[
   { "name": "No Hat",      "parts": ["No_Hat_P"] },
   { "name": "Red",         "parts": ["Red_Recolor_P"] },
   { "name": "Red, no hat", "parts": ["Red_Recolor_P", "No_Hat_P"] }
@@ -470,7 +498,7 @@ Everything below is reference — you don't need any of it for an ordinary mod.
   only some costumes, add `"outfit"` to its entry:
 
   ```json
-  "variants": [
+  [
     { "name": "Red",       "parts": ["Red_Recolor_P"] },
     { "name": "No hat",    "parts": ["No_Hat_P"], "outfit": "Standard" },
     { "name": "No jacket", "parts": ["No_Jacket_P"],
@@ -582,12 +610,12 @@ with the parts to leave out — `12 13`, part of a name, or a range like `5-7` �
 and it writes a fresh copy of the mod with those switched off, into `parts out\`
 in the patcher folder. Your original is never touched.
 
-```
-python devtools\parts.py "D:\mods\MyMod"              list, then ask
-python devtools\parts.py "D:\mods\MyMod" --list       just list
-python devtools\parts.py "D:\mods\MyMod" --omit 12,13 no questions
-python devtools\parts.py "D:\mods\MyMod" --omit none  put every part back
-```
+| Task | Command |
+|---|---|
+| Choose parts interactively | `python devtools\parts.py "D:\mods\MyMod"` |
+| List parts | `python devtools\parts.py "D:\mods\MyMod" --list` |
+| Hide parts 12 and 13 | `python devtools\parts.py "D:\mods\MyMod" --omit 12,13` |
+| Show all parts in a new copy | `python devtools\parts.py "D:\mods\MyMod" --omit none` |
 
 Worth knowing:
 
@@ -602,9 +630,9 @@ Worth knowing:
   takes exactly one.
 - If the mod still needs the V1.005 fix, it says so; run `patch.py` on
   the result as well, in either order.
-- Output goes to `parts out\` rather than next to the mod on purpose: the game
-  loads `~mods` recursively, so a copy left beside its original would be loaded
-  alongside it.
+- Use `--out "D:\edited"` to change the output folder. Keep copies outside
+  `~mods` until you're ready to install them. The game loads its subfolders
+  too.
 
 ## Troubleshooting
 
@@ -634,15 +662,60 @@ separate companion mod; without it the costume loads but renders grey/checkered,
 and no mesh fix can correct that. `--list` flags known cases under **Missing
 required files** — otherwise check the mod page's Requirements section.
 
-**A virus scanner complains about the app**
-Programs packed into a single `.exe` this way are often flagged by mistake.
-The source is all here: run it with Python instead, or build the `.exe` yourself
-from the repository with `python devtools\mkexe.py`.
+**Windows or a scanner flags the EXE**
+The EXE is unsigned. If you are unsure about a download, leave it closed.
+You can [run the app from source](#running-from-source).
 
 **The game still crashes**
-In the app, undo the fix on the mods you were wearing; on the command line, run
-`python patch.py --restore --all`. Then report the problem, including the output
-of `python patch.py --list --debug` if you can.
+If the Dresscode menu itself crashes, check your Dresscode version first.
+For an in-place change, use **Restore** on the affected mod. On the command
+line, run `python patch.py --restore ModName` or use `unpatch.py` if that
+was the script you ran. For a copy you installed manually, remove the copy
+and put the original back. Include your game version and the output of
+`python patch.py --list --debug` or its `unpatch.py` equivalent in your report.
+
+---
+
+## Running from source
+
+To run the Windows app from a folder containing `app.py`, open PowerShell
+there and run the following commands.
+
+```powershell
+python -m pip install -r requirements-app.txt
+python app.py
+```
+
+### Enable poses and animations
+
+The released EXE includes the playback helper. To build it yourself, use a
+full Git checkout. The `-github.zip` snapshot includes the Python app but
+omits the build tools. You'll need the MSVC x64 C++ build tools and
+[Animation Compression Library 1.3.5](https://github.com/nfrechette/acl/tree/v1.3.5).
+From the repository root, set `ACL_DIR` to your ACL folder (the one containing
+`includes\acl`) and build the helper. Restart the app afterwards.
+
+```powershell
+$env:ACL_DIR = "D:\src\acl-1.3.5"
+New-Item -ItemType Directory -Force third_party/build
+Push-Location third_party/build
+& ../../devtools/player.bat
+Pop-Location
+```
+
+### Build the Windows EXE
+
+Use the same prerequisites and `ACL_DIR` setting. The build script compiles
+the helper automatically, runs the EXE's self-check and writes the EXE and
+`-app.zip` to `releases\`. The version argument labels the patcher build.
+
+```powershell
+python -m pip install -r requirements-app.txt pyinstaller
+python devtools\mkexe.py 1.8.0-test --try
+```
+
+`--try` allows uncommitted changes. Add `--force` to replace an existing
+build of the same version.
 
 ---
 
@@ -661,19 +734,19 @@ Three things, all inside the mod's own files:
    defect — the engine reads a per-section flag and handles both forms — so
    a mod that only differs here is left alone rather than rewritten.
 
-Converted models stay within **a quarter of a degree** of the artist's original
-data — typically 0.06° for normals and 0.10° for tangents, never past 0.25°.
-
-`unpatch.py` reverses all three: the duplicated-vertex arrays return (in the
-empty form real 1.004 mods carry), tangents expand back to the 8-byte
-standard, and half-float UVs stay — they were always legal.
+`unpatch.py` produces 1.004-compatible data. It recreates missing
+duplicated-vertex arrays in their empty form, expands 4-byte tangents to
+the 8-byte standard and leaves half-float UVs as they are. Repacking
+tangents and reducing UV precision can lose information. Use **Restore**
+or `--restore` when you need the original bytes.
 
 ---
 
 ## Licence
 
-MIT — see [LICENSE](LICENSE). Use it, change it, ship it, fold it into your own
-tool. Attribution is appreciated but not required.
+The patcher uses the [MIT licence](LICENSE). Keep the copyright and
+permission notices with copies or substantial portions of the software.
+The packaged app lists third-party licences under **Settings → Licences**.
 
 The licence covers this tool only. It does not cover any mod you use it on, and
 no mod content is included or redistributed here.
