@@ -14,6 +14,7 @@ import { studio, lamps, lightStage, shimmer } from './lighting.js';
 import { Lifestream, currents, motes } from './lifestream.js';
 import { makeShared, highlight, prepare } from './materials.js';
 import { load } from './loader.js';
+import { MotionControls } from './motion-controls.js';
 import { stand } from './stance.js';
 
 const clamp = THREE.MathUtils.clamp;
@@ -75,6 +76,7 @@ export class Stage {
     this.look = { yaw: 0, pitch: 0.05, zoom: 1, at: new THREE.Vector3(0, 0.95, 0) };
     this.goal = { yaw: 0, pitch: 0.05, zoom: 1, at: new THREE.Vector3(0, 0.95, 0) };
     this.spin = 0;                          // leftover speed after a flick
+    this.weaponFit = 1;
     this.touched = 0;
     this.arrived = -9;
     this.flow = 40;                         // the Lifestream's own clock
@@ -97,6 +99,7 @@ export class Stage {
     this.resize();
     new ResizeObserver(() => this.resize()).observe(canvas);
     this.controls();
+    this.motion = new MotionControls(this);
     this.tick = this.tick.bind(this);
     requestAnimationFrame(this.tick);
   }
@@ -214,17 +217,23 @@ export class Stage {
     u.uWater.value = !!options.water && quality > 0;
     u.uContact.value = !!options.contact && !!model?.info.person;
     this.mirror.visible = !!options.water && quality > 1;
-    if (this.mirror.visible && model && !model.twin) {
-      const twin = model.group.clone(false);
-      for (const part of model.meshes) {
-        const copy = part.clone();
-        copy.castShadow = copy.receiveShadow = false;
-        if (copy.renderOrder) copy.renderOrder = 0.5;
-        twin.add(copy);
-      }
-      this.mirror.add(twin);
-      model.twin = twin;
+    if (this.mirror.visible && model) {
+      this.reflect(model, this.mirror);
+      if (model.weapon) this.reflect(model.weapon, model.twin);
     }
+  }
+
+  reflect(model, parent) {
+    if (model.twin) return;
+    const twin = model.group.clone(false);
+    for (const part of model.meshes) {
+      const copy = part.clone();
+      copy.castShadow = copy.receiveShadow = false;
+      if (copy.renderOrder) copy.renderOrder = 0.5;
+      twin.add(copy);
+    }
+    parent.add(twin);
+    model.twin = twin;
   }
 
   // --- animation helpers ----------------------------------------------------
@@ -257,7 +266,7 @@ export class Stage {
     let model;
     try {
       model = await load(id, pid, {
-        largest,
+        largest, motion: true,
         shared: this.shared,
         signal,
         take: (t) => new Promise((done) => { this.arrivals.push([t, done, signal]); }),
@@ -313,6 +322,7 @@ export class Stage {
   leave(seconds) {
     const old = this.model;
     if (!old) return this.leaving;
+    this.motion.detach();
     this.point(-1);
     this.drop();
     this.spin = 0;
@@ -336,6 +346,8 @@ export class Stage {
 
   enter(model) {
     this.model = model;
+    this.weaponFit = 1;
+    this.fitView = null;
     const { shared } = this;
     const size = new THREE.Vector3().subVectors(model.high, model.low);
     const g = stand(model).group;
@@ -346,8 +358,10 @@ export class Stage {
     this.tween(1.4, (t) => { uSize.value = was + (ring - was) * t; });
     shared.uReveal.value = 0;
     this.turn.add(g);
-    if (model.info.person) {
+    this.motion.attach(model);
+    if (model.info.person && !model.skeleton) {
       const { marks } = model.info, { x, z } = g.position;
+      this.floor.material.uniforms.uFootWeight.value.set(1, 1, 0, 0);
       const feet = this.floor.material.uniforms.uFeet.value;
       for (const [i, side] of ['left', 'right'].entries()) {
         const foot = marks[side + 'Foot'], toe = marks[side + 'Toe'];
@@ -358,7 +372,7 @@ export class Stage {
     // The camera glides over from where it was, however large the last one was.
     const { away, look, goal } = this;
     this.view('full', true);
-    goal.yaw = 0;
+    goal.yaw = model.info.quadruped ? -0.68 : 0;
     if (this.calm) {
       Object.assign(look, goal, { at: look.at.copy(goal.at) });
     } else {
@@ -391,7 +405,10 @@ export class Stage {
     const mesh = this.model?.meshes[i];
     if (!mesh) return;
     this.pointing ||= highlight(this.shared);
-    this.pointer = new THREE.Mesh(mesh.geometry, this.pointing);
+    this.pointer = mesh.clone(false);
+    this.pointer.material = this.pointing;
+    this.pointer.visible = true;
+    this.pointer.castShadow = this.pointer.receiveShadow = false;
     this.pointer.renderOrder = 4;
     this.model.group.add(this.pointer);
   }
@@ -418,6 +435,7 @@ export class Stage {
       goal.zoom = 1;
       goal.pitch = 0.05;
     }
+    this.viewName = name;
     this.onView?.(name);
     if (now) {
       if (!this.away) this.look.at.copy(goal.at);
@@ -427,14 +445,52 @@ export class Stage {
     }
   }
 
-  distance(zoom) {
+  distance(zoom, width = this.model?.width ?? 0.7, fit = this.weaponFit) {
     const m = this.model;
-    const height = m ? m.height : 1.75, width = m ? m.width : 0.7;
+    const height = m ? m.height : 1.75;
     const { h, w } = this.size, f = this.frame;
     const half = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
     const tall = height * 1.16 / 2 / half * (h / f.h);
     const wide = width * 1.25 / 2 / half * (h / f.w);
-    return Math.max(tall, wide) / zoom;
+    return Math.max(tall, wide) * fit / zoom;
+  }
+
+  // Fit the weapon in the whole-model view. Hold the widest framing during
+  // a loop so the camera doesn't breathe with the character's hands.
+  frameWeapon(dt) {
+    const m = this.model, weapon = m?.weapon, move = this.motion.move;
+    if (!m || this.viewName !== 'full') return;
+    const { w, h } = this.frame, { yaw, pitch } = this.look;
+    let fit = 1;
+    if (weapon?.group.visible && !weapon.skeleton) {
+      if (this.motion.blend < 1) return;
+      const { low, high } = weapon;
+      const point = new THREE.Vector3();
+      const tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), pitch);
+      const scale = this.size.h / Math.tan(THREE.MathUtils.degToRad(FOV / 2));
+      const base = this.distance(1, m.width, 1);
+      for (let i = 0; i < 8; i++) {
+        point.set(i & 1 ? high.x : low.x, i & 2 ? high.y : low.y, i & 4 ? high.z : low.z)
+          .applyMatrix4(weapon.group.matrix).add(m.group.position)
+          .applyQuaternion(this.turn.quaternion).sub(this.goal.at).applyQuaternion(tilt);
+        const extent = Math.max(Math.abs(point.x) / w, Math.abs(point.y) / h);
+        fit = Math.max(fit, (point.z + extent * scale * 1.03) / base);
+      }
+      const last = this.fitView;
+      if (last && last.move === move && last.w === w && last.h === h &&
+          Math.abs(last.yaw - yaw) + Math.abs(last.pitch - pitch) < 0.01) {
+        fit = Math.max(fit, last.fit);
+      }
+      this.fitView = { move, w, h, yaw, pitch, fit };
+    } else this.fitView = null;
+    this.weaponFit += (fit - this.weaponFit) * (this.calm ? 1 : 1 - Math.exp(-dt * 10));
+  }
+
+  // A wide pose backs the whole-model view away. Keep close-ups at their
+  // usual scale, including when the user takes over with the wheel.
+  closeScale() {
+    const rig = this.motion.rig;
+    return rig ? this.distance(1) / this.distance(1, rig.width, 1) : 1;
   }
 
   controls() {
@@ -479,7 +535,8 @@ export class Stage {
       e.preventDefault();
       if (!this.model) return;
       const before = this.goal.zoom;
-      const after = clamp(before * Math.exp(-e.deltaY * 0.0013), 0.8, Math.max(8, this.model.height / 0.2));
+      const after = clamp(before * Math.exp(-e.deltaY * 0.0013), 0.8,
+        Math.max(8, this.model.height / 0.2) * this.closeScale());
       const k = this.metres();
       const f = this.frame;
       const dx = (e.clientX - (f.x + f.w / 2)) * k, dy = -(e.clientY - (f.y + f.h / 2)) * k;
@@ -500,6 +557,7 @@ export class Stage {
 
   bound() {
     const m = this.model;
+    this.viewName = null;
     this.goal.at.x = clamp(this.goal.at.x, -m.width / 2, m.width / 2);
     this.goal.at.y = clamp(this.goal.at.y, 0, m.height);
   }
@@ -523,8 +581,9 @@ export class Stage {
     look.at.lerp(goal.at, ease);
     // Left alone, the model turns a little from side to side.
     const idle = this.touched ? smooth(clamp((this.time - this.touched - 6) / 4, 0, 1)) : 1;
-    this.sway = (this.sway || 0) + ((this.calm ? 0 : idle) - (this.sway || 0)) * Math.min(1, dt * 1.5);
+    this.sway = (this.sway || 0) + ((this.calm || this.motion.active ? 0 : idle) - (this.sway || 0)) * Math.min(1, dt * 1.5);
     this.turn.rotation.y = look.yaw + Math.sin(this.time * 0.30) * 0.30 * this.sway;
+    this.frameWeapon(dt);
     const d = this.away = this.distance(look.zoom);
     const y = Math.sin(look.pitch) * d, flat = Math.cos(look.pitch) * d;
     this.camera.position.set(look.at.x, Math.max(0.04, look.at.y + y), look.at.z + flat);
@@ -569,7 +628,8 @@ export class Stage {
   render(dt = 0) {
     const { shared, time } = this;
     shared.uTime.value = time;
-    shared.uLife.value = this.calm ? 0 : 1;
+    this.motion.tick(dt);
+    shared.uLife.value = this.calm || this.motion.active ? 0 : 1;
     if (shared.uScanOn.value > 0 && this.model) {
       const t = (time - this.scanFrom) * 0.4;
       const k = 0.5 - 0.5 * Math.cos(t * Math.PI * 2);

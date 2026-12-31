@@ -10,7 +10,8 @@ export function floor(shared, sky) {
       ...shared, uPulse: { value: 0 }, uSize: { value: 0.62 }, uFlow: { value: 0 },
       uSky: { value: sky }, uView: { value: new THREE.Vector2(1, 1) }, uHorizon: { value: 0.6 },
       uWater: { value: false }, uContact: { value: false }, uYaw: { value: 0 },
-      uFeet: { value: [new THREE.Vector4(), new THREE.Vector4()] },
+      uFootWeight: { value: new THREE.Vector4(1, 1, 0, 0) },
+      uFeet: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) },
     },
     vertexShader: `varying vec2 vAt;
       void main(){ vAt = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
@@ -22,7 +23,8 @@ export function floor(shared, sky) {
       uniform sampler2D uSky;
       uniform bool uWater, uContact;
       uniform float uYaw;
-      uniform vec4 uFeet[2];
+      uniform vec4 uFootWeight;
+      uniform vec4 uFeet[4];
       float ring(float d, float at, float w){ float x = (d - at) / w; return exp(-x * x); }
       float sole(vec2 p, vec4 foot) {
         vec2 span = foot.zw - foot.xy;
@@ -66,7 +68,10 @@ export function floor(shared, sky) {
         if (uContact) {
           float c = cos(uYaw), s = sin(uYaw);
           vec2 p = mat2(c, s, s, -c) * vAt;
-          float shade = max(sole(p, uFeet[0]), sole(p, uFeet[1])) * in01;
+          float shade = max(sole(p, uFeet[0]) * uFootWeight.x, sole(p, uFeet[1]) * uFootWeight.y);
+          if (uFootWeight.z + uFootWeight.w > 0.0)
+            shade = max(shade, max(sole(p, uFeet[2]) * uFootWeight.z, sole(p, uFeet[3]) * uFootWeight.w));
+          shade *= in01;
           water *= 1.0 - shade;
           glass = mix(glass, 1.0, shade);
         }

@@ -83,6 +83,20 @@ export class Model {
       tangent: new THREE.BufferAttribute(info.view('tangent', Int8Array), 4, true),
       alive: new THREE.BufferAttribute(info.view('alive', Uint8Array), 4, true),
     };
+    if (info.rig) {
+      at.skinIndex = new THREE.BufferAttribute(info.view('skinIndex', Uint8Array), 4);
+      at.skinWeight = new THREE.BufferAttribute(info.view('skinWeight', Uint8Array), 4, true);
+      const bones = [];
+      for (const [name, parent, bind] of info.rig) {
+        const bone = new THREE.Bone();
+        bone.name = name;
+        new THREE.Matrix4().fromArray(bind).decompose(bone.position, bone.quaternion, bone.scale);
+        if (parent >= 0) bones[parent].add(bone);
+        bones.push(bone);
+      }
+      bones[0].updateMatrixWorld();
+      this.skeleton = new THREE.Skeleton(bones);
+    }
     for (const k of ['uv', 'uv1', 'uv2']) {
       if (!info.at[k]) continue;
       at[k] = new THREE.Float16BufferAttribute([], 2);
@@ -101,11 +115,12 @@ export class Model {
       });
     }
     delete info.view;
+    if (info.marks?.head) this.head = new THREE.Vector3(...info.marks.head);
     this.low = new THREE.Vector3(...info.low);
     this.high = new THREE.Vector3(...info.high);
     this.sphere = new THREE.Sphere();
     new THREE.Box3(this.low, this.high).getBoundingSphere(this.sphere);
-    this.sphere.radius += 0.2;
+    this.sphere.radius += this.skeleton ? 0.65 : 0.2;
   }
 
   // Materials are finished before anything is drawn, so a model never shows up
@@ -148,7 +163,7 @@ export class Model {
       this.materials[i] = surface(spec, maps, this.shared, {
         paired: parts.every((p) => p.paired),
         fine: !!this.attributes.uv2,
-        head: info.marks?.head,
+        head: this.head,
       });
     });
     const blank = surface({ kind: 'plain' }, {}, this.shared);
@@ -161,7 +176,12 @@ export class Model {
       g.setDrawRange(part.start, part.count);
       g.boundingSphere = this.sphere;
       const material = this.materials[part.material] || blank;
-      const mesh = new THREE.Mesh(g, material);
+      const mesh = this.skeleton ? new THREE.SkinnedMesh(g, material) : new THREE.Mesh(g, material);
+      if (this.skeleton) {
+        mesh.bindMode = THREE.DetachedBindMode;
+        mesh.bind(this.skeleton, new THREE.Matrix4());
+        mesh.boundingSphere = this.sphere;
+      }
       mesh.castShadow = !material.transparent;
       mesh.receiveShadow = true;
       mesh.customDepthMaterial = shadowOf(material, this.shared);
@@ -174,6 +194,8 @@ export class Model {
   }
 
   dispose() {
+    this.weapon?.dispose();
+    this.skeleton?.dispose();
     for (const m of this.meshes) {
       m.geometry.dispose();
       m.customDepthMaterial.dispose();
@@ -184,8 +206,8 @@ export class Model {
   }
 }
 
-export async function load(id, pid, { largest = 2048, shared, signal, take } = {}) {
-  const info = await block('model', { id, pid }, signal);
+export async function load(id, pid, { largest = 2048, shared, signal, take, motion = false } = {}) {
+  const info = await block('model', motion ? { id, pid, motion: 1 } : { id, pid }, signal);
   const model = new Model(info, shared);
   model.id = id;
   model.pid = pid;

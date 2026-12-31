@@ -78,7 +78,10 @@ const MOVE = /* glsl */`
     float phase = position.y * 2.3 + position.x * 1.7;
     transformed.x += drift * 0.015 * sin(uTime * 0.92 + phase);
     transformed.z += drift * 0.019 * sin(uTime * 0.71 + phase * 1.4 + 1.7);
-  }
+  }`;
+
+const AFTER_SKIN = /* glsl */`
+  #include <skinning_vertex>
   vPlace = transformed;
   vShade = alive.w;
   vBeyondPool = -1.0;
@@ -205,13 +208,17 @@ const RIM = /* glsl */`
     outgoingLight += uGlow * uFlash * (pow(away, 2.0) * 2.4 + 0.05);
   }`;
 
+function movingVertex(source) {
+  return source.replace('#include <common>', MOVE_HEAD)
+    .replace('#include <skinning_vertex>', AFTER_SKIN)
+    .replace('#include <begin_vertex>', MOVE);
+}
+
 export function tailor(material, shared, { kind = 'plain', own = {} } = {}) {
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, shared);
     for (const [name, value] of Object.entries(own)) shader.uniforms[name] = { value };
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', MOVE_HEAD)
-      .replace('#include <begin_vertex>', MOVE);
+    shader.vertexShader = movingVertex(shader.vertexShader);
     let f = light(shader.fragmentShader, kind)
       .replace('#include <common>', `${REVEAL_HEAD}\n${OWN}`)
       .replace('#include <clipping_planes_fragment>', REVEAL)
@@ -238,9 +245,7 @@ export function shadowOf(material, shared) {
   });
   depth.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, shared);
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', MOVE_HEAD)
-      .replace('#include <begin_vertex>', MOVE);
+    shader.vertexShader = movingVertex(shader.vertexShader);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', REVEAL_HEAD)
       .replace('#include <clipping_planes_fragment>', REVEAL)
@@ -262,7 +267,11 @@ let anyTexture = null;
 export async function prepare(renderer, model, camera, scene, into = null) {
   const shadows = new THREE.Group();
   for (const m of model.meshes) {
-    if (renderer.shadowMap.enabled && m.castShadow) shadows.add(new THREE.Mesh(m.geometry, m.customDepthMaterial));
+    if (renderer.shadowMap.enabled && m.castShadow) {
+      const caster = m.clone(false);
+      caster.material = m.customDepthMaterial;
+      shadows.add(caster);
+    }
   }
   anyTexture ||= new THREE.WebGLRenderTarget(1, 1);
   renderer.setRenderTarget(into);
@@ -281,9 +290,7 @@ export function highlight(shared) {
   });
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, shared);
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', MOVE_HEAD)
-      .replace('#include <begin_vertex>', MOVE);
+    shader.vertexShader = movingVertex(shader.vertexShader);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform float uTime;')
       .replace('#include <opaque_fragment>', `
@@ -336,7 +343,7 @@ export function surface(spec, maps, shared, { paired = false, fine = false, head
     m.normalMap ||= flat();                        // brings the tangents with it
     m.envMapIntensity = 0.62;
     if (maps.bent && maps.wide) { own.uBent = maps.bent; has('HAS_BENT'); }
-    else if (head) { own.uHead = new THREE.Vector3(...head); has('HAS_HEAD', '0.55'); }
+    else if (head) { own.uHead = head; has('HAS_HEAD', '0.55'); }
   } else if (kind === 'eye') {
     m.roughness = 0.16;
     m.roughnessMap = null;

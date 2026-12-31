@@ -34,6 +34,7 @@ class App {
       try {
         const { Stage } = await import('./stage.js');
         this.stage = new Stage($('stage'));
+        new ResizeObserver(() => this.layout()).observe($('motion'));
       } catch {
         this.toast('3D preview unavailable. Mod tools are still available.');
       }
@@ -321,6 +322,13 @@ class App {
     const aside = Math.min(0.5, 0.36 + Math.max(0, 640 - free) / 1000);
     const x = open ? left : left + free * aside;
     const frame = { x, y: height * 0.035, w: left + free - x, h: height * 0.90 };
+    if (open) {
+      // Keep both the playhead and the compact camera strip clear of the costume.
+      const top = Math.max(frame.y, $('motion').getBoundingClientRect().bottom);
+      const bottom = $('views').getBoundingClientRect();
+      frame.h = Math.min(frame.y + frame.h, bottom.y > height * 0.75 ? bottom.y : height) - top;
+      frame.y = top;
+    }
     this.stage.setFrame(frame);
     // Progress stands where the buttons were, below the words, or in the
     // middle while a sheet hides those.
@@ -362,7 +370,7 @@ class App {
       else document.activeElement?.blur();
       return;
     }
-    if (this.sheet.isOpen) return;
+    if (this.sheet.isOpen || e.target.closest('#motion')) return;
     if (e.target === this.panel.search && this.panel.shown.length
         && (e.key === 'ArrowDown' || e.key === 'Enter')) {
       e.preventDefault();
