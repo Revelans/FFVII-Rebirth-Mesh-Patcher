@@ -231,6 +231,20 @@ def motion_rig(names, parents, bind, posed, view, joints, weights):
             "Hand_b", "FingerBase_a", "Toe_b", "FootFingerBase_a"))
         controls.update(f"{side}_Foot{finger}_{joint}" for side in "LR"
                         for finger in FINGERS for joint in "abc")
+    # Keep facial controls in their original parent space, including the jaw.
+    # Some exporters double the joint count with unused "_end" bones.
+    if "C_FaceBase_a" in names:
+        face = set()
+        for i, (name, parent) in enumerate(zip(names, parents)):
+            if name == "C_FaceBase_a" or (0 <= parent < i and names[parent] in face
+                                           and not name.lower().endswith("_end")):
+                face.add(name)
+        required = {"L_Ucor", "R_Ucor", "L_Brow_A", "R_Brow_A"}
+        if required <= face and len(controls | face) <= 255:
+            used = np.zeros(len(names), dtype=bool)
+            used[joints[weights > 0]] = True
+            if all(used[names.index(n)] for n in required):
+                controls.update(face)
     # Keep local axes intact for the game's bone tracks. Only the root turns
     # to face the camera. Each local transform swaps Z and Y and uses metres.
     swap = np.eye(4)[[0, 2, 1, 3]]

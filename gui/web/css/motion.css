@@ -1,10 +1,10 @@
 #motion {
   position: fixed; z-index: 7; left: calc(var(--panel) + 2 * var(--gap) + 12px); top: 24px;
-  width: max-content;
+  width: 292px;
 }
-.motion-bar, #motion-list, .transport {
+.motion-bar, .transport {
   display: flex; align-items: center; gap: 4px; padding: 5px;
-  border: 1px solid var(--line-2); border-radius: 16px; background: rgba(11, 25, 40, .87);
+  border: 1px solid var(--line-2); border-radius: 16px; background: linear-gradient(115deg, rgba(19, 43, 60, .96), rgba(8, 21, 35, .96));
   box-shadow: 0 8px 24px #02081338;
 }
 #motion button {
@@ -12,56 +12,64 @@
   min-width: 34px; min-height: 34px; border-radius: 11px; font-weight: 550;
 }
 #motion button:hover, #motion button[aria-expanded=true] { background: var(--well-2); }
-#motion .weapon[aria-pressed=true] { color: var(--mako); background: rgba(var(--stream), .14); }
-#motion .motion-picker { padding: 4px 9px; line-height: 1.3; text-align: left; font-size: 15px; }
-.motion-picker span { min-width: 112px; }
+#motion :is(.weapon,.pin-frame)[aria-pressed=true], #motion .expression.active { color: var(--mako); background: rgba(var(--stream), .14); }
+#motion .motion-picker { flex: 1; min-width: 0; gap: 7px; padding: 4px 7px; line-height: 1.3; text-align: left; font-size: 15px; }
+.motion-picker span { flex: 1; min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.motion-picker svg:last-child { transition: transform .2s; }
+#motion .expression.loading { outline: 1px solid var(--mako); }
+#motion .pin-frame { color: var(--dim); background: transparent; }
+#motion .pin-frame[aria-pressed=true] svg { fill: currentColor; }
+#motion button:focus-visible { outline-offset: -2px; }
 .motion-picker small {
   display: block; font-size: 10px; letter-spacing: 1px; font-weight: 650;
-  color: var(--dim); text-transform: uppercase;
+  color: var(--mako); text-transform: uppercase; text-overflow: ellipsis; overflow: hidden;
 }
 #motion .motion-picker svg:first-child { width: 24px; height: 24px; color: var(--mako); }
 .motion-picker[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
 #motion-list {
-  position: absolute; top: calc(100% + 6px); padding: 12px; gap: 12px;
-  background: rgba(11, 25, 40, .97); box-shadow: 0 12px 36px #0006; align-items: start;
+  position: absolute; top: calc(100% + 8px); left: 0;
+  --menu-height: calc(100vh - 100% - 48px);
 }
-#motion-list > div { max-height: calc(100vh - 170px); overflow-y: auto; padding: 3px; }
-#motion-list div + div { padding-left: 12px; border-left: 1px solid var(--line); }
-#motion-list button:focus-visible { outline-offset: -2px; }
+@media (max-width: 1160px) {
+  #motion:has(#motion-list:not([hidden])) { z-index: 11; }
+  #motion-list { left: calc(50vw - 580px); }
+}
 .motion-status { margin-top: 6px; max-width: 230px; background: #0b1928; border-radius: 10px; padding: 8px; }
 .with-sheet .motion-status { position: absolute; top: 100%; }
-#motion-list h3 { margin: 2px 8px 8px; color: var(--mako); font-size: 18px; }
-#motion-list button { padding: 0 9px; justify-content: start; width: 138px; color: var(--ink); }
-@media (max-height: 670px) {
-  #motion-list button { min-height: 29px; }
-}
-#motion-list svg { color: var(--dim); width: 16px; height: 16px; }
-#motion-list button[aria-pressed=true] { background: rgba(var(--stream), .16); color: var(--mako); }
-#motion-list button[aria-pressed=true] svg { color: inherit; }
 .transport { margin-top: 4px; gap: 7px; }
 .transport button { color: var(--mako); background: rgba(var(--stream), .1); }
-.transport input { width: 90px; flex: 1; accent-color: var(--mako); cursor: pointer; height: 24px; }
+.transport input { min-width: 0; width: 90px; flex: 1; accent-color: var(--mako); cursor: pointer; height: 24px; }
 .transport select { padding: 4px; font-size: 13px; }
 @media (max-height: 720px), (max-width: 1100px) {
   #motion { top: 12px; left: calc(var(--panel) + 2 * var(--gap)); }
 }
 .with-sheet #motion {
   z-index: 11; left: calc(var(--panel) + var(--gap) + 8px); top: var(--gap);
-  display: flex; gap: 4px;
+  width: min(292px, var(--space));
   --space: calc(100vw - var(--panel) - var(--sheet) - 2 * var(--gap) - 16px);
 }
 .with-sheet .motion-picker small { display: none; }
-.with-sheet .motion-picker span { min-width: 0; }
-.with-sheet .transport { margin-top: 0; }
-.with-sheet .transport input { width: clamp(40px, var(--space) - 386px, 140px); }
-.with-sheet #motion-list { left: min(0px, var(--space) - 350px); }
+.with-sheet .motion-bar { min-height: 46px; }
+@media (min-width: 1390px) {
+  .with-sheet #motion { display: flex; gap: 5px; width: min(540px, var(--space)); }
+  .with-sheet .motion-bar { width: 53%; }
+  .with-sheet .transport { flex: 1; margin-top: 0; }
+}
+@media (max-width: 1060px) {
+  .with-sheet #motion .motion-bar { gap: 0; padding: 3px; }
+  .with-sheet #motion .motion-bar button { min-width: 30px; }
+  .with-sheet #motion .motion-picker svg:first-child { display: none; }
+  .with-sheet #motion .motion-picker svg:last-child { width: 13px; }
+}
+.with-sheet #motion-list {
+  top: 0; left: auto; right: calc(100% + 12px);
+  --menu-height: calc(100vh - 2 * var(--gap));
+}
 @media (max-width: 1200px) {
-  .with-sheet #motion { flex-direction: column; width: min(244px, var(--space)); }
   .with-sheet #motion .motion-picker { flex: 1; gap: 4px; padding: 2px; font-size: 13px; }
   .with-sheet #motion .motion-picker svg:first-child { width: 18px; }
   .with-sheet .motion-bar:has(.weapon:not([hidden])) .motion-picker svg:first-child { display: none; }
   .with-sheet .transport { gap: 4px; }
-  .with-sheet .transport input { min-width: 0; }
   .with-sheet #views {
     flex-direction: row; top: auto; bottom: var(--gap); transform: none;
     right: calc((100vw - var(--panel) + var(--sheet) - 148px) / 2);

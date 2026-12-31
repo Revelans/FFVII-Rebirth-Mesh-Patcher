@@ -1,24 +1,6 @@
 import * as THREE from '../vendor/three/three.module.min.js';
 import { block } from './api.js';
-
-// Poses are frames of the same body tracks. The fitting pose is the
-// costume's original bind pose and Relaxed is the standard preview.
-export const movements = [
-  { name: 'Relaxed' },
-  { name: 'Fitting pose', width: 0.86, bipedOnly: true },
-  { name: 'Standing', key: 'idle', at: 0 },
-  { name: 'Mid-stride', key: 'walk', at: 0.12 },
-  { name: 'Sprint', key: 'run', at: 0.25 },
-  { name: 'In battle', key: 'battle', at: 0.25 },
-  { name: 'On guard', key: 'guard', at: 0.5 },
-  { name: 'Talking', key: 'talk', at: 0.5 },
-  { name: 'Browsing', key: 'shop', at: 0.25 },
-  ...Object.entries({
-    idle: 'Idle', walk: 'Walk', jog: 'Jog', run: 'Run', battle: 'Battle stance',
-    guard: 'Guard', talk: 'Conversation', shop: 'At the shop', idle2: 'Idle 2',
-    idle3: 'Idle 3', idle4: 'Idle 4', idle5: 'Idle 5', idle6: 'Idle 6',
-  }).map(([key, name]) => ({ key, name, loop: true })),
-];
+import { movements } from './movements.js';
 
 const transform = values => {
   const position = new THREE.Vector3(), quaternion = new THREE.Quaternion();
@@ -41,6 +23,19 @@ export class Rig {
     this.width = model.width;
     this.bones = model.skeleton.bones;
     this.named = Object.fromEntries(this.bones.map(b => [b.name, b]));
+    this.face = new Set();
+    this.named.C_FaceBase_a?.traverse(bone => this.face.add(bone));
+    this.expression = 'neutral';
+    this.expressions = [];
+    if (model.info.expressions?.length) {
+      const labels = { smile: 'Smile', smirk: 'Smirk', focus: 'Focused', concern: 'Worried',
+        surprise: 'Surprised', angry: 'Angry', glad: 'Joyful', tired: 'Tired', disgust: 'Disgusted' };
+      this.expressions.push({ id: 'neutral', name: 'Neutral' });
+      for (const key of model.info.expressions) {
+        const id = key.slice('face_'.length);
+        this.expressions.push({ id, name: labels[id] });
+      }
+    }
     this.bind = model.info.rig.map(row => transform(row[2]));
     this.relaxed = model.info.rig.map(row => transform(row[3]));
     const soles = model.info.quadruped
@@ -59,11 +54,12 @@ export class Rig {
     const { tracks, frames, rate } = info;
     const data = info.view('samples', Float32Array);
     const clip = { frames, seconds: (frames - 1) / rate, channels: [] };
+    const facial = key.startsWith('face_');
     tracks.forEach((name, index) => {
       const bone = this.named[name];
       // The actor's root carries travel and the engine's coordinate frame.
       // Both belong to the stage here. Play the body from the hips down.
-      if (!bone || name === 'Trans') return;
+      if (!bone || name === 'Trans' || this.face.has(bone) !== facial) return;
       const rotations = new Float32Array(frames * 4), positions = new Float32Array(frames * 3);
       for (let i = 0; i < frames; i++) {
         const o = (i * tracks.length + index) * 7;
@@ -135,6 +131,13 @@ export class Rig {
         bone.quaternion.fromArray(rotations, a * 4).slerp(q.fromArray(rotations, b * 4), t);
         bone.position.fromArray(positions, a * 3).lerp(p.fromArray(positions, b * 3), t);
       }
+    }
+    // Expression clips include a default spine and head. Only the face
+    // channels survived loading, so the current motion keeps its posture.
+    const expression = this.clips.get('face_' + this.expression);
+    if (expression) for (const { bone, rotations, positions } of expression.channels) {
+      bone.quaternion.fromArray(rotations);
+      bone.position.fromArray(positions);
     }
     if (blend < 1) {
       this.bones.forEach((b, i) => {

@@ -96,30 +96,35 @@ and **Ground shadow**.
 | Work on a single mod | Select its tile and use the buttons below the title |
 | Check mesh compatibility, missing files or the source location | **Files & details** |
 | Choose which model or file to preview | Open the selector above the title or use its arrows |
-| See a costume in motion | Choose **Poses & animations** on the 3D stage |
+| Try a pose, animation or expression | Open **Pose studio** on the 3D stage |
 | Replace another costume or weapon | **Change slot**, then choose one or more targets |
 | Use a Dresscode mod without the menu | **Convert to pak** |
 | Make a menu mod from paks | **Convert to Dresscode** |
 | Hide or bring back a hat, coat or buckle | **Edit parts**, then **Save edited copy** |
 | Check the latest output, warnings or errors | **Last result** → **View log** when available |
 
-**Poses & animations** uses the character's own body animations from your
-installed game. It appears for compatible Cloud, Barret, Tifa, Aerith,
-Red XIII and Yuffie costumes. The available moves depend on the game files
-and the model's skeleton. Pick a still pose or play a loop at 0.25× to 2×
-speed. Drag the slider to pause, then switch to another outfit that supports
-that move to compare the same point in the loop. The curved arrow returns to
-**Relaxed**. Walking and running stay in place.
+**Pose studio** appears on compatible Cloud, Barret, Tifa, Aerith, Red XIII
+and Yuffie costumes. The choices depend on the model and your installed game.
 
-**In battle**, **On guard**, **Battle stance** and **Guard** show the
+- **Poses** lets you try stills. **Animations** plays loops at 0.25× to 2×
+  speed. Use the sparkle button for a random choice in the current tab.
+- **Drag the slider** to pause. Switch outfits to compare the same moment
+  or click the pin to keep it under **Poses → My poses** for that character
+  until you close the app. Select a pinned pose and click the pin again to
+  remove it.
+- **Face** appears when the model has compatible facial controls. Choose
+  **Close-up** and try expressions while your pose or animation stays active.
+  The curved arrow resets the body and face to **Relaxed** and **Neutral**.
+
+**Battle** and **Magic** previews show the
 character's default weapon when available. The sword button toggles weapons
 for all battle previews together. Outside combat, Tifa's gloves, Barret's
 gun arm and Red XIII's collar each have a separate setting. These choices
 last for the session.
 
-The app reads weapons and animations from your game on demand.
-It doesn't bundle those assets or write them to your mods. The preview
-doesn't simulate cloth, hair or facial animation.
+The app reads weapons, expressions and animations from your game on demand.
+Preview choices never change mod files. Expressions are held still. Cloth
+and hair physics are not simulated.
 
 **In place** updates the selected files and saves originals first. Close the
 game before applying changes. Unpacked folders keep their own

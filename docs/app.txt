@@ -28,6 +28,7 @@ and click "Restore". If you opened a folder, reopen it first.
 More options
 
 Select a mod to edit parts, change its slot or convert it to or from
-Dresscode. For a simpler view, turn on Settings > Interface > Classic mode.
+Dresscode. Open Pose studio to try poses, animations and expressions on
+compatible costumes. For a simpler view, turn on Classic mode in Settings.
 
 https://github.com/Revelans/FFVII-Rebirth-Mesh-Patcher#the-app

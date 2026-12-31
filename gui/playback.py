@@ -1,4 +1,4 @@
-"""Read-only stage playback. Only named body loops from the installed game
+"""Read-only stage playback. Only named tracks from the installed game
 are eligible. No packages or motion files are written by the viewer.
 """
 import math
@@ -48,7 +48,48 @@ LOOPS = {
     "guard": "Battle00/B_Guard01_1",
     "shop": "Neutral00/N_ShopIdle01_1",
     "talk": "Neutral00/N_TalkIdle02_1",
+    "flourish": "Neutral00/N_MenuAct06_0",
+    "cliff": "Neutral00/N_CliffStop01_1",
+    "listen": "Neutral00/N_TalkIdle03_1",
+    "dash": "Neutral00/N_Dash01_1",
+    "back": "Neutral00/N_WalkB01_1",
+    "stroll": "Neutral00/N_Walk02_1",
+    "look": "Emotion00/E_Look01_1",
+    "nod": "Emotion00/E_Unazuki01",
+    "no": "Emotion00/E_Hitei01",
+    "shock": "Emotion00/E_Surprised01",
+    "cover": "Emotion00/E_CoverFace01_1",
+    "gesture": "Emotion00/E_Talk01_1",
+    "potion": "Neutral00/N_ItemCure01",
+    "heal": "Neutral00/N_MagCure01",
+    "treasure": "Neutral00/N_Treasure01",
+    "victory": "Battle00/B_Win01",
+    "cast": "Battle00/B_MagAttack01_1",
+    "cure": "Battle00/B_MagCure01_1",
+    "summon": "Battle00/B_MagSummon01_1",
+    "sprint": "Battle00/B_Run01_1",
+    "strafe": "Battle00/B_WalkL01_1",
+    "advance": "Battle00/B_Walk01_1",
+    "team": "Battle00/B_ChainWait01_1",
+    "protect": "Battle00/B_ChainGuard_B01_1",
     **{f"idle{i}": f"Neutral00/N_Idle{i:02d}_1" for i in range(2, 7)},
+}
+# Some characters reuse other clips or land too far from the starting pose.
+SKIP_LOOPS = {
+    "PC0003": {"cast"},              # arm snaps back at the seam
+    "PC0004": {"listen", "stroll"},  # identical to shop and walk
+    "PC0005": {"treasure"},          # hands reset on the last frame
+}
+FACES = {
+    "face_smile": "Facial00/F_Smile01",
+    "face_smirk": "Facial00/F_Sneer01",
+    "face_focus": "Facial00/F_Serious01",
+    "face_concern": "Facial00/F_Sad01",
+    "face_surprise": "Facial00/F_Surprise01",
+    "face_angry": "Facial00/F_Angry01",
+    "face_glad": "Facial00/F_Glad01",
+    "face_tired": "Facial00/F_Tired01",
+    "face_disgust": "Facial00/F_Disgust01",
 }
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLAYER = os.path.join(HERE if getattr(sys, "frozen", False) else
@@ -60,7 +101,8 @@ def skeleton(code):
 
 
 def package(code, key):
-    return cityhash.package_id(f"/Game/Motion/Player/{code}_{PLAYERS[code]}/{LOOPS[key]}")
+    path = FACES.get(key) or LOOPS[key]
+    return cityhash.package_id(f"/Game/Motion/Player/{code}_{PLAYERS[code]}/{path}")
 
 
 def available(game, names):
@@ -68,7 +110,8 @@ def available(game, names):
         for code in PLAYERS:
             if skeleton(code) in names:
                 if game.has(cityhash.package_id(skeleton(code))):
-                    return code, [key for key in LOOPS if game.has(package(code, key))]
+                    skip = SKIP_LOOPS.get(code, ())
+                    return code, [key for key in LOOPS if key not in skip and game.has(package(code, key))]
     return None, []
 
 
@@ -117,7 +160,7 @@ def _tracks(data, count, bones):
 
 
 def play(game, code, key):
-    if code not in PLAYERS or key not in LOOPS:
+    if code not in PLAYERS or (key not in LOOPS and key not in FACES):
         raise ValueError("Unknown motion")
     ref = skeleton(code)
     data = game.package(package(code, key))

@@ -1,6 +1,8 @@
 import * as THREE from '../vendor/three/three.module.min.js';
 import { h, icon, swap } from './dom.js';
-import { Rig, movements } from './motion.js';
+import { Rig } from './motion.js';
+import { movements } from './movements.js';
+import { MotionMenu } from './motion-menu.js';
 import { load } from './loader.js';
 
 const relaxed = movements[0];
@@ -13,11 +15,19 @@ export class MotionControls {
     this.stage = stage;
     this.move = relaxed;
     this.phase = 0;
+    this.pins = new Map();
     this.host = document.getElementById('motion');
     this.picker = h('button', { class: 'motion-picker', 'aria-controls': 'motion-list',
       onclick: () => this.open(this.list.hidden) });
-    this.reset = h('button', { title: 'Return to Relaxed', 'aria-label': 'Return to Relaxed',
-      onclick: () => this.choose(relaxed) }, icon('undo'));
+    this.face = h('button', { class: 'expression', 'aria-controls': 'motion-list',
+      onclick: () => this.open(this.list.hidden || this.menu.tab !== 'face', 'face') }, icon('face'));
+    this.reset = h('button', { title: 'Reset pose and expression', 'aria-label': 'Reset pose and expression',
+      onclick: () => {
+        this.faceLoading?.abort();
+        this.face.classList.remove('loading');
+        this.rig.expression = 'neutral';
+        this.choose(relaxed);
+      } }, icon('undo'));
     this.combatArmed = true;
     this.worn = new Set();
     this.weapon = h('button', { class: 'weapon', onclick: () => {
@@ -29,16 +39,17 @@ export class MotionControls {
       this.sync();
       this.updateWeapon();
     } }, icon('sword'));
-    this.list = h('div', { id: 'motion-list' }, ...[false, true].map(animated =>
-      h('div', {}, h('h3', {}, animated ? 'Animations' : 'Poses'),
-        movements.filter(m => !!m.loop === animated).map(m => {
-          const button = h('button', { onclick: () => this.choose(m) },
-            icon(animated ? 'play' : 'pose'), m.name);
-          button.dataset.move = m.name;
-          button.movement = m;
-          return button;
-        }))));
+    this.menu = new MotionMenu({
+      choose: move => this.choose(move),
+      express: id => this.express(id),
+      frame: () => {
+        this.stage.view(this.stage.viewName === 'face' ? 'full' : 'face');
+        this.menu.setCloseup(this.stage.viewName === 'face');
+      },
+    });
+    this.list = this.menu.el;
     this.play = h('button', { onclick: () => {
+      this.leavePin();
       this.playing(!this.running);
       if (!this.running) this.draw(1);
     } });
@@ -46,18 +57,19 @@ export class MotionControls {
       'aria-label': 'Animation position', title: 'Drag to pause and inspect a frame',
       onpointerdown: () => this.playing(false),
       oninput: () => {
+        this.leavePin();
         this.playing(false);
         this.phase = this.scrub.valueAsNumber / 1000;
         this.draw(1);
       } });
     this.speed = h('select', { 'aria-label': 'Playback speed', title: 'Playback speed' },
       [0.25, 0.5, 1, 1.5, 2].map(value => h('option', { value, selected: value === 1 }, value + '×')));
-    this.transport = h('div', { class: 'transport' }, this.play, this.scrub, this.speed);
+    this.pin = h('button', { class: 'pin-frame', onclick: () => this.togglePin() }, icon('pin'));
+    this.transport = h('div', { class: 'transport' }, this.play, this.scrub, this.speed, this.pin);
     this.status = h('div', { class: 'motion-status', role: 'status', hidden: true });
-    this.host.append(h('div', { class: 'motion-bar' }, this.picker, this.weapon, this.reset),
-      this.list, this.transport, this.status);
+    this.host.append(h('div', { class: 'motion-bar' }, this.picker, this.face, this.weapon, this.reset),
+      this.transport, this.list, this.status);
     this.open(false);
-    this.sync();
     const outside = e => { if (!this.list.hidden && !this.host.contains(e.target)) this.open(false); };
     document.addEventListener('pointerdown', outside);
     document.addEventListener('focusin', outside);
@@ -71,7 +83,7 @@ export class MotionControls {
 
   get active() { return !!this.rig && this.move !== relaxed; }
 
-  get combat() { return this.move.key === 'battle' || this.move.key === 'guard'; }
+  get combat() { return !!this.move.combat; }
 
   get equipment() {
     const spec = this.rig?.model.info.equipment;
@@ -82,24 +94,96 @@ export class MotionControls {
     return this.combat ? this.combatArmed : this.worn.has(this.rig?.model.info.code);
   }
 
-  open(show) {
-    this.list.hidden = !show;
+  open(show, tab) {
+    this.menu.setCloseup(this.stage.viewName === 'face');
+    this.menu.open(show, tab);
     this.picker.setAttribute('aria-expanded', String(show));
   }
 
+  async express(id) {
+    this.faceLoading?.abort();
+    const { signal } = this.faceLoading = new AbortController();
+    const { rig } = this;
+    this.face.classList.add('loading');
+    this.status.hidden = true;
+    try {
+      if (id !== 'neutral') await rig.load('face_' + id, signal);
+      if (signal.aborted) return;
+      rig.start();
+      rig.expression = id;
+      this.sync();
+      this.draw(this.stage.calm ? 1 : 0);
+    } catch {
+      if (signal.aborted) return;
+      this.open(false);
+      this.status.hidden = false;
+      this.status.textContent = 'This expression is unavailable for this model.';
+    } finally {
+      if (!signal.aborted) this.face.classList.remove('loading');
+    }
+  }
+
+  // A pin holds a clip key and a time, never model data or decoded tracks.
+  options() {
+    const { code, loops, quadruped } = this.rig.model.info;
+    const available = m => (!m.key || loops.includes(m.key)) && !(quadruped && m.bipedOnly);
+    this.moves = [...(this.pins.get(code) || []), ...movements].filter(available);
+    this.menu.setOptions(this.moves, this.rig.expressions);
+  }
+
+  leavePin() {
+    if (!this.move.saved) return;
+    this.move = this.move.source;
+    this.sync();
+  }
+
+  togglePin() {
+    this.open(false);
+    const { code } = this.rig.model.info;
+    const pins = this.pins.get(code) || [];
+    this.playing(false);
+    if (this.move.saved) {
+      pins.splice(pins.indexOf(this.move), 1);
+      this.move = this.move.source;
+    } else {
+      const source = this.move;
+      const at = Math.round(this.phase * 1000) / 1000;
+      let pose = pins.find(p => p.source === source && p.at === at);
+      if (!pose) {
+        pose = { ...source, source, saved: true, at, loop: false, group: 'My poses',
+          name: source.name + ' · ' + Number((at * 100).toFixed(1)) + '%' };
+        pins.unshift(pose);
+      }
+      this.phase = at;
+      this.move = pose;
+    }
+    this.pins.set(code, pins);
+    this.options();
+    this.sync();
+    this.draw(1);
+  }
+
   sync() {
-    const { name, loop } = this.move;
-    swap(this.picker, icon(loop ? 'walk' : 'pose'),
-      h('span', {}, h('small', {}, 'Poses & animations'), name), icon('down'));
-    this.reset.hidden = this.move === relaxed;
+    const { name, loop, saved } = this.move;
+    const face = this.rig.expressions.find(e => e.id === this.rig.expression);
+    const expressive = !!face && face.id !== 'neutral';
+    swap(this.picker, icon(saved ? 'pin' : loop ? 'walk' : 'pose'),
+      h('span', {}, h('small', {}, expressive ? 'Face · ' + face.name : 'Pose studio'), name), icon('down'));
+    this.picker.title = name;
+    this.face.hidden = !face;
+    this.face.title = 'Facial expression' + (face ? ' · ' + face.name : '');
+    this.face.setAttribute('aria-label', this.face.title);
+    this.face.classList.toggle('active', expressive);
+    this.reset.hidden = this.move === relaxed && !expressive;
     this.weapon.hidden = !this.equipment;
     this.weapon.title = this.armed ? 'Hide weapon' : 'Show weapon';
     this.weapon.setAttribute('aria-label', this.weapon.title);
     this.weapon.setAttribute('aria-pressed', String(this.armed));
-    this.transport.hidden = !loop;
-    for (const button of this.list.querySelectorAll('button')) {
-      button.setAttribute('aria-pressed', String(button.dataset.move === name));
-    }
+    this.transport.hidden = !loop && !saved;
+    this.pin.title = saved ? 'Remove from My poses' : 'Pin this frame to My poses for this session';
+    this.pin.setAttribute('aria-label', this.pin.title);
+    this.pin.setAttribute('aria-pressed', String(!!saved));
+    this.menu.sync(this.move, this.rig.expression);
   }
 
   playing(on) {
@@ -122,7 +206,7 @@ export class MotionControls {
       this.clip = clip;
       this.status.hidden = true;
       this.move = move;
-      this.phase = resume?.phase ?? 0;
+      this.phase = resume?.phase ?? move.at ?? 0;
       this.rig.start();
       this.playing(resume?.running ?? !!move.loop);
       this.sync();
@@ -169,23 +253,27 @@ export class MotionControls {
     if (!model.skeleton || !model.info.loops.length) return;
     this.rig = new Rig(model);
     this.host.hidden = false;
-    const available = m => (!m.key || model.info.loops.includes(m.key))
-      && !(model.info.quadruped && m.bipedOnly);
-    for (const b of this.list.querySelectorAll('button')) b.hidden = !available(b.movement);
+    this.options();
     this.move = relaxed;
     this.phase = 0;
     this.playing(false);
     this.sync();
     this.draw(1);
-    if (this.resume && available(this.resume.move)) this.choose(this.resume.move, this.resume);
+    if (this.moves.includes(this.resume?.move)) this.choose(this.resume.move, this.resume);
     else this.updateWeapon();
+    if (this.resume?.expression !== 'neutral' && this.rig.expressions.some(e => e.id === this.resume?.expression)) {
+      this.express(this.resume.expression);
+    }
   }
 
   detach() {
     this.loading?.abort();
+    this.faceLoading?.abort();
+    this.face.classList.remove('loading');
     this.equipping?.abort();
     this.equipping = null;
-    if (this.rig) this.resume = { move: this.move, phase: this.phase, running: this.running };
+    if (this.rig) this.resume = { move: this.move, phase: this.phase, running: this.running,
+      expression: this.rig.expression };
     this.open(false);
     this.status.hidden = this.host.hidden = true;
     this.clip = this.rig = null;
@@ -199,9 +287,11 @@ export class MotionControls {
     const focus = viewName === 'face' ? this.rig.named.C_Head_a
       : viewName === 'upper' ? this.rig.named.C_Spine_d : null;
     if (focus) {
-      goal.zoom = this.stage.closeScale() * this.rig.model.height / (viewName === 'face' ? 0.46 : 0.92);
+      const faceSpan = this.rig.model.info.quadruped ? 0.72 : 0.46;
+      const faceOffset = this.rig.model.info.quadruped ? -0.035 : 0.035;
+      goal.zoom = this.stage.closeScale() * this.rig.model.height / (viewName === 'face' ? faceSpan : 0.92);
       focus.getWorldPosition(goal.at).add(this.rig.model.group.position);
-      goal.at.y += viewName === 'face' ? 0.035 : -0.06;
+      goal.at.y += viewName === 'face' ? faceOffset : -0.06;
       goal.at.applyQuaternion(this.stage.turn.quaternion);
     }
   }
@@ -210,7 +300,7 @@ export class MotionControls {
     this.blend = blend;
     this.rig.apply(this.move, this.clip, this.phase, THREE.MathUtils.smoothstep(blend, 0, 1));
     this.rig.showWeapon(!!this.equipment && this.armed);
-    if (this.move.loop) this.scrub.value = Math.round(this.phase * 1000);
+    if (this.move.loop || this.move.saved) this.scrub.value = Math.round(this.phase * 1000);
     const { uFeet, uFootWeight } = this.stage.floor.material.uniforms;
     uFootWeight.value.set(0, 0, 0, 0);
     const { x, z } = this.rig.model.group.position;

@@ -923,9 +923,11 @@ def model(world, pid, posed=True, motion=False):
     if person:
         x, y, _z = marks.pop("ahead")
         view = np.array([[y, 0, -x], [0, 1, 0], [x, 0, y]], np.float32) @ view
-    rig, influences = None, {}
+    rig, influences, expressions = None, {}, []
     if loops:
         rig, influences = pose.motion_rig(names, parents, bind, relaxed, view, joints, weights)
+        if any(row[0] == "C_FaceBase_a" for row in rig):
+            expressions = [key for key in playback.FACES if game().has(playback.package(code, key))]
     elif motion and pid == playback.weapon_id("PC0002") and geo["skin"] and len(poses) == len(names):
         # The gloves have their own reference skeleton but no lower body.
         bind = pose._world(pose.local_matrices(poses), parents)
@@ -979,6 +981,7 @@ def model(world, pid, posed=True, motion=False):
         name=pkgedit.package_name_of(pkg).rsplit("/", 1)[-1],
         vertices=n, triangles=len(index) // 3, person=person,
         marks=marks, rig=rig, code=code, loops=loops, quadruped=quadruped and person,
+        expressions=expressions,
         equipment=playback.equipment(game(), code) if loops else None,
         low=seen.min(axis=0).tolist(), high=seen.max(axis=0).tolist(),
         parts=parts, materials=materials,
