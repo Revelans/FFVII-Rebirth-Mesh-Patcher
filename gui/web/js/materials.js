@@ -11,22 +11,19 @@
 import * as THREE from '../vendor/three/three.module.min.js';
 import { light } from './lighting.js';
 
-// The greens of the Lifestream, measured in the remake's own pictures: emerald
-// where it flows, leaf green where it gathers, nearly white in its heart, all
-// on a night of deep sea green. The stage is developed like film, which washes
-// a strong green out to mint. Taking a little red away beforehand makes up for
-// it -- hence the numbers below zero.
+// Linear colours before tone mapping. The sky and water share a blue base,
+// leaving the brighter mint highlights to the strands, sparks and ring.
 export const LIGHT = {
-  stream: new THREE.Color(-0.105, 0.740, 0.240),
-  leaf: new THREE.Color(0.010, 0.820, 0.120),
-  deep: new THREE.Color(0.004, 0.300, 0.290),
-  spark: new THREE.Color(0.420, 1.150, 0.620),
-  dusk: new THREE.Color(0.0075, 0.0330, 0.0265),
-  night: new THREE.Color(0.0030, 0.0112, 0.0104),
-  haze: new THREE.Color(0.0000, 0.0300, 0.0205),
-  sky: new THREE.Color(0.0040, 0.0190, 0.0440),
+  stream: new THREE.Color(0.065, 0.440, 0.340),
+  leaf: new THREE.Color(0.165, 0.545, 0.305),
+  deep: new THREE.Color(0.034, 0.185, 0.245),
+  spark: new THREE.Color(0.540, 0.970, 0.795),
+  dusk: new THREE.Color(0.0100, 0.0230, 0.0390),
+  night: new THREE.Color(0.0040, 0.0080, 0.0160),
+  haze: new THREE.Color(0.0030, 0.0210, 0.0260),
+  sky: new THREE.Color(0.0080, 0.0150, 0.0380),
 };
-export const MAKO = new THREE.Color(-0.120, 0.880, 0.300);
+export const MAKO = new THREE.Color(0.085, 0.490, 0.375);
 
 // One set per scene; every material in it shares these, so changing a value
 // changes them all at once.

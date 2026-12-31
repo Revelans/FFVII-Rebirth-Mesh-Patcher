@@ -55,7 +55,7 @@ export function settings(app) {
         !s.calm && calm && h('p', { class: 'setup' }, 'Your system has reduced motion on. Stage effects are paused.'),
         effect('currents', 'Lifestream currents', 'Strands of light rise from the ring.'),
         effect('water', 'Living water', 'Ripples and reflections beneath the model.'),
-        effect('lighting', 'Lifestream lighting', 'A warm key light and shifting green highlights.'),
+        effect('lighting', 'Lifestream lighting', 'A warm key light and shifting mint and blue highlights.'),
         effect('shadows', 'Model shadows', 'Hair and clothing cast shadows on the model.'),
         effect('contact', 'Ground shadow', 'Soft shade where the feet meet the water.'),
       ],

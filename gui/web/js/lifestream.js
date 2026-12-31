@@ -90,7 +90,7 @@ const THREAD = /* glsl */`
     p += across * at.y * wide * EDGE;
     vSide = at.y * EDGE;
     vLight = trait.z * trait.y / wide * swell(s, seed, trait.x);
-    // Leaf green in the heart of the stream, sea green in the one above it.
+    // Mint in the heart of the stream, blue in the one above it.
     float hue = fract(seed.z * 7.3 + trait.x * 0.31);
     vec3 tint = mix(${rgb(LIGHT.stream)}, ${rgb(LIGHT.leaf)}, smoothstep(0.45, 0.95, hue));
     vTint = mix(tint, ${rgb(LIGHT.deep)}, smoothstep(trait.x == 1.0 ? 0.62 : 0.26, 0.0, seed.w));
@@ -201,7 +201,7 @@ export class Lifestream {
       ...additive, depthTest: false, uniforms: { ...u, uBlur: { value: 0.020 } },
       vertexShader: THREAD,
       fragmentShader: `varying float vSide, vLight; varying vec3 vTint; uniform float uStir; ${FADE}
-        void main(){ gl_FragColor = vec4(vTint * vLight * fade(vSide) * (0.80 + uStir * 0.36), 0.); }`,
+        void main(){ gl_FragColor = vec4(vTint * vLight * fade(vSide) * (0.48 + uStir * 0.22), 0.); }`,
     }));
     night.frustumCulled = glow.frustumCulled = false;
     glow.renderOrder = 1;

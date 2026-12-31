@@ -61,10 +61,10 @@ export function floor(shared, sky) {
         float glass = 1.0;
         if (uWater) {
           at += 0.008 * vec2(sin(vAt.y * 21.0 + uFlow * 0.7), sin(vAt.y * 17.0 - vAt.x * 6.0 + uFlow * 0.5));
-          above = max(texture2D(uSky, at).rgb, vec3(-0.2)) * mix(0.42, 0.62, smoothstep(0.2, 1.8, d));
+          above = texture2D(uSky, at).rgb * mix(0.32, 0.50, smoothstep(0.2, 1.8, d));
           glass = mix(0.84, 1.0, smoothstep(0.08, uSize * 1.25, d));
         }
-        vec3 water = vec3(0.0026, 0.0085, 0.0075) + above + glow * (0.35 + 0.65 * in01);
+        vec3 water = vec3(0.0035, 0.0070, 0.0140) + above + glow * (0.35 + 0.65 * in01);
         if (uContact) {
           float c = cos(uYaw), s = sin(uYaw);
           vec2 p = mat2(c, s, s, -c) * vAt;

@@ -37,8 +37,8 @@ const LAMPS = [
 const RIVER = [
   [0xffead6, 3.25, [-0.76, 0.54, 0.62]],
   [0xb9dcff, 0.40, [0.86, 0.05, 0.62]],
-  [0x76ffbb, 2.15, [-0.72, 0.30, -1.03]],
-  [0xa5fff0, 2.45, [0.70, 0.33, -1.12]],
+  [0xadeada, 1.75, [-0.72, 0.30, -1.03]],
+  [0xc3e4ff, 2.00, [0.70, 0.33, -1.12]],
 ];
 const REACH = 1.35, NEAR = 0.5, FAR = 7.5;
 
@@ -57,7 +57,7 @@ export function lightStage(lights, river) {
 }
 
 export function shimmer(lights, flow, stir) {
-  const wave = Math.sin(flow * 0.32) * 0.65;
+  const wave = Math.sin(flow * 0.32) * 0.48;
   lights[2].intensity = RIVER[2][1] + wave + stir;
   lights[3].intensity = RIVER[3][1] - wave + stir;
 }
