@@ -1,0 +1,33 @@
+FFVII Rebirth Mesh Patcher
+
+Close the game. Extract the ZIP, then open FFVII Rebirth Mesh Patcher.exe.
+If the app asks for Oodle, click "Look for it on this computer".
+
+Fix a costume or weapon mod
+
+1. Choose Patch for game version 1.005 or Unpatch for 1.004.
+   For other versions, check compatibility first.
+
+2. Installed mods appear automatically. If the app can't find the game,
+   click "Find game folder". For a download, drag the whole mod folder
+   or ZIP into the window, or click "Open mods".
+
+3. Click "Patch mods" or "Unpatch mods". Check the selected mods and
+   choose where to save them.
+
+   In place      Updates your mods and keeps a backup.
+   Save copies   Leaves originals alone. Install the copies yourself.
+
+4. Click the button showing how many mods will change.
+
+Undo a change
+
+To undo an in-place change, choose the same game version you used before
+and click "Restore". If you opened a folder, reopen it first.
+
+More options
+
+Select a mod to edit parts, change its slot or convert it to or from
+Dresscode. For a simpler view, turn on Settings > Interface > Classic mode.
+
+https://github.com/Revelans/FFVII-Rebirth-Mesh-Patcher#the-app

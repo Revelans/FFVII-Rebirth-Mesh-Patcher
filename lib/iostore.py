@@ -70,9 +70,10 @@ def _linoodle_paths(dll_path):
     so_path = os.path.join(build_dir, "liblinoodle.so")
     if not os.path.isfile(so_path):
         raise RuntimeError(
-            "linoodle has not been built,\n"
-            f"{so_path}\n"
-            "please make sure to run the following commands found in the README\n"
+            f"Missing {so_path}\n"
+            "To build linoodle, run these commands in the project folder "
+            "that contains third_party.\n"
+            "https://github.com/Revelans/FFVII-Rebirth-Mesh-Patcher#linux\n"
             "   cmake -S third_party -B third_party/build -DCMAKE_BUILD_TYPE=Debug\n"
             "   cmake --build third_party/build --target linoodle"
         )

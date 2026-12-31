@@ -1,0 +1,44 @@
+FFVII Rebirth Mesh Patcher for Python
+
+Prefer buttons? Download the Windows app (the ZIP ending in -app.zip).
+https://github.com/Revelans/FFVII-Rebirth-Mesh-Patcher/releases
+
+Set up once on Windows
+
+1. Install Python 3.9 or newer from https://www.python.org/downloads/
+   Tick "Add python.exe to PATH" if offered.
+2. Extract this ZIP. In the folder containing patch.py, type cmd in
+   the address bar and press Enter. You can also open run.bat if included.
+3. Run this command. If Windows can't find python, try py instead.
+
+   python -m pip install numpy
+
+Fix a mod
+
+Close the game. Use patch.py for game version 1.005. For 1.004, use
+unpatch.py instead, including when restoring backups.
+
+For a download, drag the whole mod folder or ZIP onto the script.
+Follow the prompts. Install the copies from "Patched Mods" or
+"Unpatched Mods" beside the download.
+
+For installed mods, run one command at a time in the window you opened.
+
+   Check which mods need fixing
+   python patch.py --list
+
+   Fix those mods and keep backups
+   python patch.py --all
+
+   Undo changes using your backups
+   python patch.py --restore --all
+
+If asked for Oodle, follow the prompts to find it in another game.
+
+Other tasks
+
+Drag a mod onto convert.py to switch between Dresscode and pak.
+Drag a pak mod onto repoint.py to change which costume or weapon it replaces.
+
+Full instructions, Linux setup and troubleshooting
+https://github.com/Revelans/FFVII-Rebirth-Mesh-Patcher#readme

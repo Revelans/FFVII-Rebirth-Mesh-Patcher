@@ -12,8 +12,7 @@ folder:
                              a .bat draws download warnings on mod sites,
                              and this is the one people get from there.
     -v<version>-github.zip   the source snapshot: adds the app (app.py, gui/),
-                             run.bat, LICENSE (the README links to it),
-                             .gitignore and what pip needs.
+                             run.bat, LICENSE, .gitignore and what pip needs.
 
 The app as an .exe, which is what most people want, is built by mkexe.py.
 
@@ -41,7 +40,8 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOP = "FFVII-Rebirth-Mesh-Patcher"
 SCRIPTS = ["config.py", "patch.py", "unpatch.py", "convert.py", "repoint.py",
            "devtools/parts.py"]
-NEXUS = SCRIPTS + ["README.md"]
+GUIDE = "docs/scripts.txt"
+NEXUS = SCRIPTS + [GUIDE]
 GITHUB = NEXUS + [".gitignore", "LICENSE", "requirements.txt", "run.bat",
                   "app.py", "requirements-app.txt"]
 
@@ -66,11 +66,15 @@ def uncommitted(paths):
     return [ln[3:] for ln in p.stdout.splitlines() if ln.strip()]
 
 
+def member(rel):
+    return f"{TOP}/" + ("README.txt" if rel == GUIDE else rel)
+
+
 def build(path, files):
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         for rel in files:
             src = os.path.join(REPO, rel)
-            info = zipfile.ZipInfo.from_file(src, f"{TOP}/{rel}")
+            info = zipfile.ZipInfo.from_file(src, member(rel))
             info.compress_type = zipfile.ZIP_DEFLATED
             with open(src, "rb") as f:
                 z.writestr(info, f.read())
@@ -115,10 +119,10 @@ def check(path, files):
     """Problems with the zip at `path`, as a list; empty means it works."""
     problems = []
     with zipfile.ZipFile(path) as z:
-        names = {n[len(TOP) + 1:] for n in z.namelist()}
+        names = set(z.namelist())
     for rel in files:
-        if rel not in names:
-            problems.append(f"missing from the zip: {rel}")
+        if member(rel) not in names:
+            problems.append(f"missing from the zip: {member(rel)}")
     tmp = tempfile.mkdtemp(prefix="release-check-")
     try:
         with zipfile.ZipFile(path) as z:

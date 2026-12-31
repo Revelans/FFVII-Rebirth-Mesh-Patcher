@@ -11,7 +11,7 @@ exactly the same way -- drop a mod folder or archive onto it, or:
     python unpatch.py --restore --all    undo everything, from the backups
 
     python unpatch.py --path "D:\\mods"           work on a folder instead
-    python unpatch.py --path "D:\\mods" --out "D:\\send"   copies, originals kept
+    python unpatch.py --path "D:\\mods" --all --out "D:\\send"   save changed copies
 
 WHAT IT DOES
 ------------

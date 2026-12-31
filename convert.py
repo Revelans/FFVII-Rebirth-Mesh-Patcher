@@ -6,10 +6,9 @@ convert.py -- converts a FFVII Rebirth costume mod between its two formats:
 
     python convert.py "D:\\mods\\Some Mod"
 
-Or just drag a mod onto convert.py -- a folder, several at once, or a
-.zip/.7z/.rar. It works out which format each mod is in, says what it will
-make, asks before writing, and puts the result beside the original.
-Originals are never touched.
+Drag a mod folder or archive onto convert.py. Converted mods are saved
+beside the original. If asked to patch before converting, choose N to
+leave the source meshes alone. Yes updates them in place with backups.
 """
 # HOW IT WORKS (not printed -- the docstring above doubles as the usage text)
 # ---------------------------------------------------------------------------
@@ -523,8 +522,8 @@ def layout_problem(source, mods):
         return ("several outfit paks sit at the top of the dropped folder "
                 "-- put them all in one subfolder (\"Main\") or give each "
                 "its own, then drop again.")
-    return ("this folder's shape is not one the converter knows -- see "
-            "the README's \"how to organize the folder\" section.")
+    return ("put each outfit in its own folder under Variants, and any "
+            "add-ons under Optional. Then drop the whole mod folder again.")
 
 
 def check_part_names(extras):

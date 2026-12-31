@@ -19,8 +19,7 @@ send on -- point the tool at any folder instead:
     python patch.py --path "D:\\mods"            list what is in that folder
     python patch.py --path "D:\\mods" --all      patch it all, in place
     python patch.py --path "D:\\mods" MyMod      patch just one
-    python patch.py --path "D:\\mods" --out "D:\\send"   patched copies to --out,
-                                                          originals left untouched
+    python patch.py --path "D:\\mods" --all --out "D:\\send"   save changed copies
 
 --path takes only the Oodle library, not the game, so it works on a machine
 without FFVII Rebirth installed. A folder given as a bare argument (or dropped
@@ -1169,8 +1168,9 @@ def main(argv):
               "that needs it (backups kept)")
         print(f"python {t} ModName              just one mod")
         print(f"python {t} --restore --all      undo everything")
-        print(f'python {t} --path "D:\\mods"     work on a folder '
-              "(add --all, --out, --restore)")
+        print(f'python {t} --path "D:\\mods"     check a folder')
+        print(f'python {t} --path "D:\\mods" --all --out "D:\\send"'
+              "    save changed copies")
         print(f"Or just drag mod folders or archives onto {t}.")
         print("More: --debug adds detail to --list; --pause / --no-pause "
               "control the exit prompt.")

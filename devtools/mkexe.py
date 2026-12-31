@@ -11,7 +11,7 @@ mkexe.py -- build the window as one .exe that needs nothing installed.
 Writes into releases/:
 
     -v<version>.exe       the app
-    -v<version>-app.zip   the same in an archive, which mod sites insist on
+    -v<version>-app.zip   the app and its quick start guide
 
 The .exe carries Python, numpy, the interface and everything under lib/. It is
 unpacked to a temporary folder each time it starts and leaves nothing there.
@@ -39,9 +39,10 @@ sys.path.insert(0, os.path.join(REPO, "devtools"))
 import mkrelease                                                    # noqa: E402
 
 TITLE = "FFVII Rebirth Mesh Patcher"
+GUIDE = "docs/app.txt"
 SOURCES = ["app.py", "gui", "lib", "config.py", "patch.py", "convert.py",
            "repoint.py", "devtools/mkexe.py", "devtools/player.cpp",
-           "devtools/player.bat", "requirements-app.txt"]
+           "devtools/player.bat", "requirements-app.txt", GUIDE]
 
 # Parts of the libraries that are never used here. Careful with numpy: it loads
 # some of its own parts only when they are needed (np.unique wants numpy.ma).
@@ -218,6 +219,7 @@ def main(argv):
             return 1
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
             z.write(built, os.path.basename(built))
+            z.write(os.path.join(REPO, GUIDE), "README.txt")
         shutil.move(built, exe)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
