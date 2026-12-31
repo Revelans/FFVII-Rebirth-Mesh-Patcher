@@ -23,7 +23,7 @@ from formats import weapons
 
 from gui import inspection, library
 from gui import pictures
-from gui import preview
+from gui import playback, preview
 from gui import settings
 from gui import workshop
 from gui.jobs import Jobs, Stopped, plain, sweep
@@ -71,7 +71,7 @@ class Desk:
         self.key = secrets.token_urlsafe(24)
         self.found = dict(game=config.GAME_DIR, oodle=config.OODLE_DLL)
         for table, names in (
-                (self.server.get, "state mods model texture art portrait places inspect parts"),
+                (self.server.get, "state mods model motion texture art portrait places inspect parts"),
                 (self.server.post, "awake show refresh keep fix undo stop batch "
                                    "forget settings choose open draft picture "
                                    "publish discard to_pak move without search "
@@ -261,7 +261,15 @@ class Desk:
 
     def do_model(self, args):
         with self.guard(args):
-            return Raw(preview.model(self.world(args), pid_of(args.get("pid"))))
+            return Raw(preview.model(self.world(args), pid_of(args.get("pid")),
+                                     motion=args.get("motion") == "1"))
+
+    def do_motion(self, args):
+        try:
+            info, buffers = playback.play(preview.game(), args.get("code"), args.get("key"))
+            return Raw(preview.pack(info, buffers))
+        except (ValueError, OSError, subprocess.SubprocessError) as ex:
+            raise Problem("This animation couldn't be read from the installed game.", 422) from ex
 
     def do_texture(self, args):
         most = max(16, min(4096, int(args.get("max") or 2048)))

@@ -48,7 +48,7 @@ from meshedit import meshparts
 from meshedit import shader_decode
 from meshedit import skm
 
-from gui import pose
+from gui import playback, pose
 
 TEXTURE2D = cityhash.object_id("/Script/Engine", "Texture2D", 1)
 MATERIAL_INSTANCE = cityhash.object_id("/Script/Engine",
@@ -865,7 +865,7 @@ def _lid_shade(pos, eye, around):
     return out
 
 
-def model(world, pid, posed=True):
+def model(world, pid, posed=True, motion=False):
     """
     One model as a reply: positions, normals, texture coordinates, movement
     and triangles, with its sections and materials described in the JSON.
@@ -888,6 +888,8 @@ def model(world, pid, posed=True):
     alive = np.zeros((n, 4), np.uint8)
     names, parents, poses = _bones(payload, after, info)
     person, marks = False, {}
+    quadruped = playback.skeleton("PC0004") in pkg.names
+    code, loops, bounds = None, [], None
     if geo["skin"] and len(poses) == len(names):
         joints, weights = _weights(n, geo["skin"])
         for sec in sections:
@@ -896,16 +898,20 @@ def model(world, pid, posed=True):
                 joints[a:b] = sec["bones"][
                     np.minimum(joints[a:b], len(sec["bones"]) - 1)]
         joints = np.minimum(joints, len(names) - 1)
-        stance = pose.relaxed(names, parents, poses)
+        stance = pose.relaxed(names, parents, poses, quadruped=quadruped)
         person = stance is not None
         if person:
-            matrices, marks = stance
+            matrices, marks, bind, relaxed = stance
+            if motion and posed:
+                code, loops = playback.available(game(), pkg.names)
             move = pose.life(names, parents, poses)
             for k in range(joints.shape[1]):
                 alive[:, :3] += np.round(
                     move[joints[:, k]] * weights[:, k, None] * 255
                 ).clip(0, 255).astype(np.uint8)
-            if posed:
+            if loops:
+                bounds, _ = pose.skin(pos.astype(np.float32), (), joints, weights, matrices)
+            elif posed:
                 pos, (nrm, tan) = pose.skin(
                     pos.astype(np.float32), (nrm, tan), joints, weights,
                     matrices)
@@ -917,6 +923,13 @@ def model(world, pid, posed=True):
     if person:
         x, y, _z = marks.pop("ahead")
         view = np.array([[y, 0, -x], [0, 1, 0], [x, 0, y]], np.float32) @ view
+    rig, influences = None, {}
+    if loops:
+        rig, influences = pose.motion_rig(names, parents, bind, relaxed, view, joints, weights)
+    elif motion and pid == playback.weapon_id("PC0002") and geo["skin"] and len(poses) == len(names):
+        # The gloves have their own reference skeleton but no lower body.
+        bind = pose._world(pose.local_matrices(poses), parents)
+        rig, influences = pose.motion_rig(names, parents, bind, bind, view, joints, weights)
     pos = ((pos @ view.T) * 0.01).astype("<f4")
     nrm, tan = nrm @ view.T, tan @ view.T
     marks = {k: ((view @ v) * 0.01).tolist() for k, v in marks.items()}
@@ -954,7 +967,8 @@ def model(world, pid, posed=True):
     used = np.unique(np.concatenate(
         [index[s["start"]:s["start"] + s["count"]] for s in shown])) \
         if shown else np.arange(n)
-    seen = pos[used] if len(used) else pos
+    bounds = pos if bounds is None else bounds @ view.T * 0.01
+    seen = bounds[used] if len(used) else bounds
     normal, tangent = np.zeros((n, 4), "<i2"), np.zeros((n, 4), np.int8)
     normal[:, :3] = np.round(nrm * 32767).clip(-32767, 32767)
     tangent[:, :3] = np.round(tan * 127).clip(-127, 127)
@@ -964,13 +978,14 @@ def model(world, pid, posed=True):
     return pack(dict(
         name=pkgedit.package_name_of(pkg).rsplit("/", 1)[-1],
         vertices=n, triangles=len(index) // 3, person=person,
-        marks=marks,
+        marks=marks, rig=rig, code=code, loops=loops, quadruped=quadruped and person,
+        equipment=playback.equipment(game(), code) if loops else None,
         low=seen.min(axis=0).tolist(), high=seen.max(axis=0).tolist(),
         parts=parts, materials=materials,
         editable=meshparts._further(payload, head["first_level"],
                                     head["n_lods"]) is not None,
     ), dict(position=pos, normal=normal, tangent=tangent, alive=alive,
-            index=index, **sets))
+            index=index, **sets, **influences))
 
 
 def _facing_out(pos, nrm, index):

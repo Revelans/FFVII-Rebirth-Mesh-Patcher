@@ -37,7 +37,7 @@ def check(path):
             line.request("GET", f"/{here.server.secret}/{page}")
             answer = line.getresponse()
             assert answer.status == 200 and answer.read(), page
-        for name in (window.ICON, settings.LICENCES):
+        for name in (window.ICON, settings.LICENCES, desk.playback.PLAYER):
             assert os.path.isfile(name), name
         assert window.has_runtime(), "WebView2 is missing on this computer"
     except BaseException:

@@ -1,6 +1,7 @@
 """
 mkexe.py -- build the window as one .exe that needs nothing installed.
 
+    # Requires MSVC x64 and ACL_DIR pointing at the ACL v1.3.5 headers' checkout.
     pip install -r requirements-app.txt pyinstaller
     python devtools/mkexe.py 1.8.0
     python devtools/mkexe.py 1.8.0 --force        replace what is there
@@ -39,7 +40,8 @@ import mkrelease                                                    # noqa: E402
 
 TITLE = "FFVII Rebirth Mesh Patcher"
 SOURCES = ["app.py", "gui", "lib", "config.py", "patch.py", "convert.py",
-           "repoint.py", "devtools/mkexe.py", "requirements-app.txt"]
+           "repoint.py", "devtools/mkexe.py", "devtools/player.cpp",
+           "devtools/player.bat", "requirements-app.txt"]
 
 # Parts of the libraries that are never used here. Careful with numpy: it loads
 # some of its own parts only when they are needed (np.unique wants numpy.ma).
@@ -141,6 +143,9 @@ def licences():
 
 def build(version, name, tmp):
     """Run PyInstaller. Returns the path of the .exe."""
+    subprocess.run([os.path.join(REPO, "devtools", "player.bat")], cwd=tmp, check=True)
+    notices = licences() + "\n\nAnimation Compression Library 1.3.5\n\n" + read(
+        os.path.join(tmp, "acl-license.txt"))
     lib = os.path.join(REPO, "lib")
     modules = [f[4:-3].replace("/", ".") for f in mkrelease.lib_files()]
     gui = os.path.join(REPO, "gui")
@@ -155,9 +160,10 @@ def build(version, name, tmp):
             numbers=numbers, title=TITLE, version=version, name=name,
             copyright=copyright)),
         datas=[(os.path.join(gui, "web"), "gui/web"),
+                 (os.path.join(tmp, "player.exe"), "gui"),
                (os.path.join(gui, "app.ico"), "gui"),
                (write(os.path.join(tmp, "version.txt"), version), "gui"),
-               (write(os.path.join(tmp, "licenses.txt"), licences()), "gui")]))
+                 (write(os.path.join(tmp, "licenses.txt"), notices), "gui")]))
     subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm",
                     "--log-level=WARN", "--distpath", os.path.join(tmp, "dist"),
                     "--workpath", os.path.join(tmp, "work"), spec], check=True)
