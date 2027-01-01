@@ -167,10 +167,12 @@ def _central_backup_dirs():
                       os.path.join(here, "unpatch_backups"))}
 
 
-def _find_pak_utocs(root, max_depth=5):
-    """Every .utoc under `root`, depth-limited. The game loads paks recursively
-    beneath ~mods, and some users nest each mod in its own subfolder. Skips our
-    backup folders so backed-up originals don't resurface as mods."""
+def _find_pak_utocs(root, max_depth=12):
+    """Find .utoc files while skipping the patcher's backup folders.
+
+    End/Mods/<plugin>/Content/Paks/WindowsNoEditor already takes six
+    levels. Allow room for enclosing download, variant and archive folders.
+    """
     root = os.path.abspath(root)
     central = _central_backup_dirs()
     out = []
