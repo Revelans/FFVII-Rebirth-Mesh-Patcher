@@ -41,7 +41,7 @@ export async function inspectMod(app, mod) {
   } catch (e) { swap(report, e.message); }
 }
 
-export async function parts(app, mod) {
+export async function parts(app, mod, base = null) {
   const controller = new AbortController();
   const { signal } = controller;
   const undo = h('button', { disabled: true, title: 'Undo (Ctrl+Z)' }, icon('undo'), 'Undo');
@@ -50,6 +50,9 @@ export async function parts(app, mod) {
   const tools = h('span', { class: 'part-history' }, undo, redo, review);
   const go = h('button', { class: 'main', disabled: true }, icon('layers'), 'Save edited copy');
   const note = h('p', { role: 'status' });
+  const direct = h('input', { type: 'checkbox', checked: !!base?.direct });
+  const destination = !mod.origin && mod.kind !== 'framework' && h('label', { class: 'part-destination',
+    title: mod.file }, direct, 'Update installed mod · Keep a backup');
   const mode = h('div', { class: 'either part-mode', hidden: true });
   const source = h('select', { 'aria-label': 'Edited outfit' });
   const name = h('input', { maxLength: 72, placeholder: 'Name in the Dresscode menu' });
@@ -66,16 +69,21 @@ export async function parts(app, mod) {
       reset ? p.base : p.opacity, reset ? null : p.cut, reset ? null : p.fades));
   };
   app.sheet.open({
-    title: 'Edit parts', about: mod.id,
+    title: base ? 'Add variant' : 'Edit parts', about: mod.id,
     text: tools,
-    body: [list], foot: [mode, variantForm, go, note],
+    body: [list], foot: [mode, variantForm, destination, go, note],
     closed: () => { controller.abort(); app.sheet.preview = null; app.stage.point(-1); paint(true); },
   });
   app.sheet.preview = () => paint(false);
   try {
     const data = await get('parts', { id: mod.id }, signal);
     if (signal.aborted) return;
-    models = data.meshes;
+    models = base ? data.meshes.filter((m) => m.pid === base.pid && m.outfit != null) : data.meshes;
+    if (base && (models.length !== 1 || models[0].issue)) {
+      swap(list, models[0]?.issue || 'This outfit does not have a separate editable mesh.');
+      app.sheet.foot.hidden = true;
+      return;
+    }
     existing = data.outfitNames;
   } catch (e) { if (!signal.aborted) swap(list, e.message); return; }
   const links = new Map();
@@ -90,7 +98,7 @@ export async function parts(app, mod) {
   const fades = (p) => [...p.fades.keys()].filter((g) => !p.cut?.includes(g));
   const native = (p) => p.mask && !p.off && (p.opacity !== p.base || fades(p).some((g) => g.separate));
   const changes = () => models.filter((m) => !m.issue && m.parts.some((p) => geometry(p) || native(p)));
-  const selected = () => changes().filter((m) => !adding || m.pid === source.value);
+  const selected = () => base ? models : changes().filter((m) => !adding || m.pid === source.value);
   const label = (m) => mod.models.find((x) => x.pid === m.pid)?.label || m.outfit || m.name;
   const rows = models.filter((m) => !m.issue).flatMap((m) => m.parts);
   const modified = (p) => p.off !== p.disabled || p.opacity !== p.base || p.hidden.size || p.fades.size;
@@ -177,7 +185,7 @@ export async function parts(app, mod) {
     review.textContent = reviewing ? 'All parts' : `Edited (${count})`;
     for (const p of rows) p.row.classList.toggle('changed', !!modified(p));
     const all = changes();
-    const options = all.filter((m) => m.outfit != null);
+    const options = base ? models : all.filter((m) => m.outfit != null);
     if (adding && source.dataset.ids !== options.map((m) => m.pid).join()) {
       const current = source.value;
       source.dataset.ids = options.map((m) => m.pid).join();
@@ -192,15 +200,17 @@ export async function parts(app, mod) {
     note.textContent = empty ? 'Keep at least one part visible on each model.'
       : !changed.length ? 'Click a part to hide it. Choose Adjust for opacity and smaller pieces.'
       : `${plural(changed.length, 'model')} changed · ${mod.origin ? 'Saves beside the source' : 'Saves in your output folder'}`;
-    note.title = mod.origin ? mod.origin_path : app.state.out_dir;
+    if (direct.checked && !empty && changed.length) note.textContent = 'Updates the game files. Close the game first.';
+    note.title = direct.checked ? mod.file : mod.origin ? mod.origin_path : app.state.out_dir;
     if (adding && !empty) {
       const duplicate = existing.some((n) => n.trim().toLowerCase() === name.value.trim().toLowerCase());
       go.disabled ||= !name.value.trim() || duplicate;
       note.textContent = !changed.length ? 'Edit a listed Dresscode outfit to create a variant.'
         : !name.value.trim() ? 'Name the new outfit to add it alongside the original.'
         : duplicate ? 'Choose a name that isn’t already in the menu.'
+        : base && !all.length ? 'This creates a separate copy of the outfit. Part edits are optional.'
         : all.length > 1 ? `Only edits to ${label(changed[0])} will be saved.`
-        : 'The new copy keeps all existing outfits.';
+        : direct.checked ? 'Adds this variant to the installed menu.' : 'The new copy keeps all existing outfits.';
     }
     if (!adding && changed.some((m) => m.parts.some((p) => !p.off && p.cut)) && !empty) {
       note.textContent += ' · Keep the original to restore removed pieces.';
@@ -215,8 +225,13 @@ export async function parts(app, mod) {
     }
     paint(false);
   };
+  direct.onchange = () => {
+    swap(go, icon('layers'), direct.checked ? (adding ? 'Add to installed mod' : 'Update installed mod')
+      : adding ? 'Save outfit variant' : 'Save edited copy');
+    update();
+  };
   if (models.some((m) => !m.issue && m.outfit != null)) {
-    mode.hidden = false;
+    mode.hidden = !!base;
     const choose = (variant) => {
       adding = variant;
       variantForm.hidden = !variant;
@@ -224,11 +239,10 @@ export async function parts(app, mod) {
         b.classList.toggle('on', !!j === variant);
         b.setAttribute('aria-pressed', String(!!j === variant));
       });
-      swap(go, icon('layers'), variant ? 'Save outfit variant' : 'Save edited copy');
-      update();
+      direct.onchange();
       if (variant) name.focus();
     };
-    swap(mode, h('button', { class: 'on', 'aria-pressed': 'true', onclick: () => choose(false) }, 'Edit copy'),
+    swap(mode, h('button', { class: 'on', 'aria-pressed': 'true', onclick: () => choose(false) }, 'Edit outfit'),
       h('button', { 'aria-pressed': 'false', onclick: () => choose(true) }, 'Add outfit variant'));
     name.oninput = update;
     source.onchange = () => {
@@ -256,13 +270,25 @@ export async function parts(app, mod) {
   });
   swap(list, sections.length ? sections : 'No editable meshes found.');
   current = snapshot();
-  update();
+  if (base) {
+    adding = true;
+    variantForm.hidden = false;
+    direct.onchange();
+    name.focus();
+  } else update();
   const lock = (value) => {
     saving = value;
+    direct.disabled = value;
     list.inert = mode.inert = variantForm.inert = value;
     update();
   };
   go.onclick = async () => {
+    if (direct.checked && !await ask({
+      title: adding ? 'Add this variant?' : 'Update the installed mod?',
+      text: adding ? ['Add ', h('b', {}, name.value.trim()), ' alongside the existing outfits. Close the game first. A backup will be kept.']
+        : ['Close the game first. The current version will be backed up before updating ', h('b', {}, mod.file), '.'],
+      yes: adding ? 'Add variant' : 'Update mod', no: 'Keep editing',
+    })) return;
     if (adding && changes().length > 1 && !await ask({
       title: 'Save just this outfit?',
       text: `The variant will use edits to ${label(selected()[0])}. Unsaved edits to other outfits will be discarded.`,
@@ -285,10 +311,34 @@ export async function parts(app, mod) {
         }
       });
     }
-    const variant = adding ? { pid: source.value, name: name.value.trim() } : null;
-    if (!await app.act('without', { id: mod.id, off, cuts, masks, variant })) lock(false);
+    const variant = adding ? { pid: source.value, name: name.value.trim(), row: base?.row } : null;
+    if (!await app.act('without', { id: mod.id, stamp: mod.stamp, direct: direct.checked, off, cuts, masks, variant })) lock(false);
   };
   app.sheet.body.addEventListener('jobend', () => lock(false));
+}
+
+function percentage(slider) {
+  const field = h('input', { type: 'number', min: 0, max: 100, step: 1, inputMode: 'numeric',
+    'aria-label': slider.getAttribute('aria-label') + ' in percent', title: 'Enter a whole number from 0 to 100' });
+  field.onfocus = () => field.select();
+  field.oninput = () => {
+    if (field.value && field.validity.valid) {
+      slider.value = field.value;
+      slider.oninput();
+    }
+  };
+  field.onblur = () => {
+    if (field.value && !field.validity.valid) {
+      field.value = Math.round(Math.max(0, Math.min(100, field.valueAsNumber)));
+      field.oninput();
+    }
+    field.value = slider.value;
+    slider.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  field.onkeydown = (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); field.blur(); }
+  };
+  return field;
 }
 
 function partRow(app, mod, model, p, i, live, edit, signal) {
@@ -309,7 +359,7 @@ function partRow(app, mod, model, p, i, live, edit, signal) {
   };
 
   const slider = h('input', { type: 'range', min: 0, max: 100, 'aria-label': 'Opacity of ' + p.slot });
-  const amount = h('output');
+  const amount = percentage(slider);
   const pieces = h('div', { class: 'pieces' });
   const find = h('button', { class: 'link' }, icon('layers'), 'Find separate pieces');
   const canPreview = !stage.none && mod.models.some((m) => m.pid === model.pid);
@@ -327,7 +377,7 @@ function partRow(app, mod, model, p, i, live, edit, signal) {
         ' · ', status, !p.off && p.opacity < 100 && ' · ' + p.opacity + '%',
         !p.off && p.fades.size > 0 && ' · ' + p.fades.size + ' faded')));
     slider.value = p.off ? 0 : p.opacity;
-    amount.value = slider.value + '%';
+    if (amount.value !== slider.value) amount.value = slider.value;
   }
   function change(range) {
     stage.point(-1);
@@ -356,10 +406,10 @@ function partRow(app, mod, model, p, i, live, edit, signal) {
         select(hidden, range);
       };
       const eye = h('button', { class: 'piece-toggle', ...hover(group), onclick: () => toggle() });
-      const percent = h('output');
       const fade = h('input', { type: 'range', min: 0, max: 100,
         'aria-label': 'Opacity of ' + p.slot + ', ' + label,
         title: 'Percentage of the whole part’s opacity' });
+      const percent = percentage(fade);
       function sync() {
         const off = isOff();
         eye.classList.toggle('off', off);
@@ -367,7 +417,7 @@ function partRow(app, mod, model, p, i, live, edit, signal) {
         swap(eye, icon(off ? 'hide' : 'eye'), h('span', {}, label, h('small', {},
           p.mask ? (group.separate ? 'Saves in game' : 'Preview fade only') : plural(group.count, 'triangle'))));
         fade.value = off ? 0 : p.fades.get(group) ?? 100;
-        percent.value = fade.value + '%';
+        if (percent.value !== fade.value) percent.value = fade.value;
       }
       fade.oninput = () => {
         const value = fade.valueAsNumber;
@@ -381,7 +431,7 @@ function partRow(app, mod, model, p, i, live, edit, signal) {
       };
       sync();
       return h('div', { class: 'piece-row' },
-        eye, (canPreview || group.separate) && h('label', { class: 'part-opacity' }, fade, percent),
+        eye, (canPreview || group.separate) && h('div', { class: 'part-opacity' }, fade, percent, '%'),
         h('button', { class: 'link', title: 'Hide all other pieces of ' + p.slot + '. Undo restores your selection.',
           onclick: () => select(new Set([...groups.keys()].filter((j) => j !== k))) }, 'Solo'));
     });
@@ -443,8 +493,8 @@ function partRow(app, mod, model, p, i, live, edit, signal) {
     }
   };
   p.restore(p.disabled);
-  swap(panel, (canPreview || p.mask) && h('label', { class: 'part-opacity' },
-    h('span', {}, 'Part opacity', h('small', {}, p.mask ? 'Saves in game' : '1–99% preview only')), slider, amount),
+  swap(panel, (canPreview || p.mask) && h('div', { class: 'part-opacity' },
+    h('span', {}, 'Part opacity', h('small', {}, p.mask ? 'Saves in game' : '1–99% preview only')), slider, amount, '%'),
     shared && 'Opacity linked to ' + p.linked.filter((q) => q !== p).map((q) => q.slot).join(', '),
     model.split ? find : 'Splitting needs a model with one built-in level of detail.', pieces);
   return h('div', { class: 'part-row' }, button, expand, panel);

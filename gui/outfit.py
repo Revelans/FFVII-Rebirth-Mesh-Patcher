@@ -48,6 +48,12 @@ def _append(data, source, label, path):
         raise Problem("Give the outfit a name of up to 72 characters.")
     if any(r["name"].strip().casefold() == label.casefold() for r in rows):
         raise Problem("That outfit name is already in this menu.")
+    return _change(data, source, label, path)
+
+
+def _change(data, source, label, path=None):
+    """A path appends a clone. Otherwise replace the row or remove it."""
+    rows = moddata.read_outfits(data)
     z = zen.ZenPackage(data)
     if len(z.exports) != 1:
         raise Problem("This costume list has multiple exports.")
@@ -69,7 +75,7 @@ def _append(data, source, label, path):
     first = reader.o
     edits = []
     names = list(z.names)
-    for name in (library.package_of(path), path):
+    for name in (library.package_of(path), path) if path else ():
         if name not in names:
             names.append(name)
 
@@ -84,10 +90,10 @@ def _append(data, source, label, path):
         for pos, sub, t, meta, finish in tagged.fields(reader, stop):
             if field == "GeneralData" and tagged.base_field(sub) == "Name" and t == "StrProperty":
                 edits.append((outer, pos, reader.o, finish, _label(label)))
-            if (field == "SkeletalMeshData" and tagged.base_field(sub) == "SkeletalMesh"
+            if (path and field == "SkeletalMeshData" and tagged.base_field(sub) == "SkeletalMesh"
                     and meta == "SoftObjectPath"):
                 edits.append((outer, pos, reader.o, finish, struct.pack("<IIi", names.index(path), 0, 0)))
-    if len(edits) != 2 or reader.o > end:
+    if (label and len(edits) != (2 if path else 1)) or reader.o > end:
         raise Problem("The source outfit has no editable name or mesh path.")
     row = bytearray(data[first:reader.o])
     for outer, pos, a, b, value in reversed(edits):
@@ -95,16 +101,62 @@ def _append(data, source, label, path):
         grow(row, outer - first + 16, delta)
         grow(row, pos - first + 16, delta)
         row[a-first:b-first] = value
-    out = bytearray(data[:end] + row + data[end:])
-    grow(out, z.exp_off + 8, len(row))
-    grow(out, start + 16, len(row))
-    grow(out, inner_at + 16, len(row))
-    grow(out, count_at, 1)
-    result = pkgedit.rewrite(bytes(out), names=names)
-    expected = rows + [dict(rows[source], name=label, skeletal_mesh=path)]
+    expected = rows.copy()
+    last = reader.o
+    if path:
+        first = last = end
+        expected.append(dict(rows[source], name=label, skeletal_mesh=path))
+    elif label:
+        expected[source] = dict(rows[source], name=label)
+    else:
+        row.clear()
+        del expected[source]
+    out = bytearray(data[:first] + row + data[last:])
+    for at in (z.exp_off + 8, start + 16, inner_at + 16):
+        grow(out, at, len(out) - len(data))
+    grow(out, count_at, len(expected) - len(rows))
+    result = pkgedit.rewrite(bytes(out), names=names) if path else bytes(out)
     if moddata.read_outfits(result) != expected:
-        raise Problem("The new outfit could not be verified.")
+        raise Problem("The updated costume list could not be verified.")
     return result
+
+
+def revise(utoc, changes):
+    """Address menu rows by position because variants can share a mesh."""
+    mod = preview.open_mod(utoc)
+    menus = [pid for pid, classes in mod.classes.items()
+             if library.OUTFITS in classes and not moddata._is_menu_list(mod.package(pid))]
+    if len(menus) != 1:
+        raise Problem("This plugin needs a single costume list.")
+    pid = menus[0]
+    data = mod.package(pid)
+    rows = moddata.read_outfits(data)
+    if not isinstance(changes, list) or len(changes) != len(rows):
+        raise Problem("The menu changed. Reopen the variant editor.")
+    active, names, edits = [], [], {}
+    for i, (row, value) in enumerate(zip(rows, changes)):
+        if value is not None and not isinstance(value, str):
+            raise Problem("Invalid variant name.")
+        if value != row["name"]:
+            if row["actor"] or not row["skeletal_mesh"]:
+                raise Problem("Only costume variants can be changed.")
+            if value is not None:
+                value = value.strip()
+                if not value or len(value) > 72 or not value.isprintable():
+                    raise Problem("Give the variant a name of up to 72 characters.")
+            edits[i] = value
+        if value is not None:
+            names.append(value.strip().casefold())
+            if row["skeletal_mesh"] and not row["actor"]:
+                active.append(dict(row, name=value))
+    if not edits or not active:
+        raise Problem("Keep at least one costume variant.")
+    if any(v and names.count(v.casefold()) > 1 for v in edits.values()):
+        raise Problem("That variant name is already in this menu.")
+    for i, value in reversed(edits.items()):
+        data = _change(data, i, value or "")
+    focus = next((r for r in active if r["name"] in edits.values()), active[0])
+    return mod.chunks[pid], data, "%016x" % cityhash.package_id(library.package_of(focus["skeletal_mesh"]))
 
 
 def _pak(path, assets):
@@ -118,9 +170,9 @@ def _pak(path, assets):
     return pakfile.build_plugin(mount, entries, compressor=iostore.oodle_compress, seed=seed)
 
 
-def write(toc, edited, variant, folder, base, staged, job):
+def write(toc, edited, variant, folder, base, staged, job, coverage):
     """Keep original packages. Fork just the mesh and dependency chains
-    leading to changed masks, so the original outfit stays independent."""
+    leading to editable masks, so the original outfit stays independent."""
     source = int(variant["pid"], 16)
     label = str(variant["name"]).strip()
     job.step("Reading the Dresscode menu")
@@ -163,7 +215,8 @@ def write(toc, edited, variant, folder, base, staged, job):
         raise Problem("Choose a Dresscode mod with a single costume list.")
     menu = merged[menus[0]]
     rows = moddata.read_outfits(menu["data"])
-    row = next((i for i, r in enumerate(rows) if not r["actor"] and r["skeletal_mesh"]
+    row = next((i for i, r in enumerate(rows) if variant.get("row", i) == i
+                and not r["actor"] and r["skeletal_mesh"]
                 and cityhash.package_id(library.package_of(r["skeletal_mesh"])) == source), None)
     if row is None:
         raise Problem("Choose a model listed as a Dresscode outfit.")
@@ -180,7 +233,7 @@ def write(toc, edited, variant, folder, base, staged, job):
                 dep = exports[obj]
                 parents[dep].add(pid)
                 pending.append(dep)
-    private = {toc.package_id(i) for i in edited} | {source}
+    private = {toc.package_id(i) for i in edited} | {source} | coverage
     if not private <= reachable:
         raise Problem("Some edits belong to another outfit. Select one outfit for this variant.")
     pending = list(private)

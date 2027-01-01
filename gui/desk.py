@@ -21,7 +21,7 @@ import patch
 
 from formats import weapons
 
-from gui import inspection, library
+from gui import inspection, installation, library
 from gui import pictures
 from gui import playback, preview
 from gui import settings
@@ -74,7 +74,7 @@ class Desk:
                 (self.server.get, "state mods model motion texture art portrait places inspect parts pieces"),
                 (self.server.post, "awake show refresh keep fix undo stop batch "
                                    "forget settings choose open draft picture "
-                                   "publish discard to_pak move without search "
+                                   "publish discard to_pak move without variants install uninstall search "
                                    "use_found quit")):
             for name in names.split():
                 table[name] = getattr(self, "do_" + name)
@@ -106,7 +106,7 @@ class Desk:
     def do_state(self, _args=None):
         o = self.options
         return dict(
-            version=settings.version(), game=config.GAME_DIR,
+            version=settings.version(), game=config.GAME_DIR, storage=str(installation.storage()),
             has_game=patch._game_present(), oodle=config.OODLE_DLL,
             can_read=bool(config.OODLE_DLL), old_game=o["old_game"],
             out_dir=settings.out_dir(o), backups=patch.BACKUP_DIR,
@@ -492,6 +492,28 @@ class Desk:
             "move", "Moving it to another slot",
             lambda job: workshop.move(e, picks, job, self.options, self.library)))
 
+    def do_install(self, args):
+        self.ready()
+        e = self.entry(args)
+        return self.started(self.jobs.start("install", "Installing mod",
+            lambda job: installation.manage(e, job, self.library, True)))
+
+    def do_uninstall(self, args):
+        self.ready()
+        e = self.entry(args)
+        return self.started(self.jobs.start("uninstall", "Uninstalling mod",
+            lambda job: installation.manage(e, job, self.library, False)))
+
+    def do_variants(self, args):
+        self.ready()
+        e = self.entry(args)
+        direct = args.get("direct") is True
+        if not e.plugin or (direct and e.origin) or e.stamp != args.get("stamp"):
+            raise Problem("Reopen the costume set before editing its variants.")
+        return self.started(self.jobs.start(
+            "update" if direct else "variants", "Saving costume variants",
+            lambda job: workshop.variants(e, args.get("names"), direct, job, self.options, self.library)))
+
     def do_without(self, args):
         self.ready()
         e = self.entry(args)
@@ -501,10 +523,14 @@ class Desk:
                       for i, s in sections.items()}
                 for pid, sections in (args.get("cuts") or {}).items()}
         variant = args.get("variant")
+        direct = args.get("direct") is True
+        if direct and (e.origin or args.get("stamp") != e.stamp):
+            raise Problem("Reopen the installed mod before updating it.")
         return self.started(self.jobs.start(
-            "outfit" if variant else "parts", "Adding outfit variant" if variant else "Saving edited copy",
+            "update" if direct else "outfit" if variant else "parts",
+            "Updating installed mod" if direct else "Adding outfit variant" if variant else "Saving edited copy",
             lambda job: workshop.without(e, off, job, self.options, self.library,
-                                         cuts, args.get("masks"), variant)))
+                                         cuts, args.get("masks"), variant, direct)))
 
     # -- pak to Dresscode, in two steps with a form between them --------------
 
@@ -566,10 +592,13 @@ class Desk:
         where = dict(result=self.jobs.current.out if self.jobs.current else "",
                      out=settings.out_dir(self.options), game=config.GAME_DIR,
                      backups=patch.BACKUP_DIR, mods=config.MODS_DIR,
+                     storage=str(installation.storage()) if patch._game_present() else "",
                      paks=config.MODS_PAKS_DIR,
                      licences=settings.LICENCES).get(what)
         if not where:
             raise Problem("nothing here", 404)
+        if what == "storage" and not os.path.isdir(where):
+            raise Problem("No removed mods or part edit backups yet.")
         if what == "licences":
             return os.startfile(where)
         reveal(where)

@@ -79,6 +79,8 @@ def parts(entry):
     numbers = count(1)
     result = []
     for m in meshes:
+        if m["pid"] in (entry.facts or {}).get("unused", ()):
+            continue
         issue = m["error"]
         if not issue and m["further"] is None:
             issue = "Hidden parts could reappear at a distance."

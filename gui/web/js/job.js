@@ -47,6 +47,10 @@ export class JobCard {
   done(job) {
     const bad = job.results.filter((r) => !r.ok), good = job.results.filter((r) => r.ok);
     const old = job.old_game;
+    if (job.kind === 'install') return this.finish('Mod installed', 'The installed copy is selected. Your source files are unchanged.', job);
+    if (job.kind === 'uninstall') return this.finish('Mod uninstalled', 'The files are kept here. Choose Install to put them back.', job);
+    if (job.kind === 'update') return this.finish('Installed mod updated', 'The previous version is backed up here.', job);
+    if (job.kind === 'variants') return this.finish('Variants saved', 'The original set is unchanged. Install this copy in place of the old set.', job);
     if (job.kind === 'search') { this.hide(); return; }
     if (job.kind === 'open' || job.kind === 'draft') {
       if (bad.length) this.finish('Some of it did not open', '', job, true); else this.hide();
@@ -61,7 +65,7 @@ export class JobCard {
       return;
     }
     if (job.kind === 'outfit') {
-      this.finish('Outfit variant added', 'The new copy includes the original outfits. Replace the old plugin with this copy in End\\Mods.', job, false, 'mods');
+      this.finish('Outfit variant added', 'The copy includes the original outfits. Uninstall the previous version before installing this copy.', job, false, 'mods');
       return;
     }
     const mods = job.made.map((id) => this.app.mods.get(id)).filter(Boolean);
@@ -78,7 +82,8 @@ export class JobCard {
     const { app } = this;
 
     const buttons = [
-      job.out && h('button', { class: 'main', onclick: () => app.act('open', { what: 'result' }) }, icon('folder'), 'Open output'),
+      job.out && h('button', { class: 'main', onclick: () => app.act('open', { what: 'result' }) }, icon('folder'),
+        ({ update: 'Open backup', install: 'Open install folder', uninstall: 'Open removed files' })[job.kind] || 'Open output'),
       job.out && folder && app.state.has_game && h('button', { class: 'soft', onclick: () => app.act('open', { what: folder }) }, folder === 'mods' ? 'Open Mods' : 'Open ~mods'),
       bad && job.log && h('button', { class: 'soft', onclick: () => this.copy(job) }, icon('copy'), 'Copy details'),
     ].filter(Boolean);

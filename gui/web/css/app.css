@@ -449,3 +449,31 @@ svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-widt
   .part-variant .field input { min-width: 0; padding-block: 6px; }
   #sheet > header:has(.part-history) { padding-block: 8px 6px; }
 }
+
+.mod-location, .mod-location .where, .part-destination { display: flex; align-items: center; gap: 7px; }
+.mod-location { margin: 9px 0; padding: 5px 10px; max-width: 435px; font-size: 13px; color: var(--dim); border: 1px solid var(--line-2); background: #071522bc; border-radius: 9px; }
+.mod-location .where { min-width: 0; flex: 1; color: inherit; text-align: left; min-height: 24px; }
+.mod-location .where svg { width: 16px; height: 16px; flex: none; }
+.mod-location .where span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; }
+.mod-location .where b, .mod-location .link { flex: none; font-size: 13px; color: var(--ink); }
+.mod-location .link, .mod-location .where:hover { color: var(--mako); }
+.classic .mod-location { border-radius: 3px; max-width: none; }
+.part-opacity input[type=number] { flex: 0 0 44px; width: 44px; padding: 3px; font-size: 13px; color: var(--ink); text-align: center; background: var(--well-2); border: 1px solid var(--line-2); border-radius: 5px; cursor: text; }
+.part-opacity input[type=number]::-webkit-inner-spin-button { appearance: none; }
+.part-opacity input[type=number]:invalid { border-color: var(--amber); }
+.part-destination { font-size: 13px; cursor: pointer; padding: 1px 0 7px; color: var(--ink); }
+.part-destination input { accent-color: var(--mako); }
+
+.variant-row { display: flex; gap: 10px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.variant-row .field { flex: 1; min-width: 0; margin: 0; }
+.variant-row .field span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.variant-row .field input { padding: 8px 10px; }
+.variant-row .field input[aria-invalid=true] { border-color: var(--amber); }
+.variant-row .link { color: var(--red); min-width: 50px; }
+.variant-actions { display: grid; justify-items: end; gap: 8px; }
+.variant-actions .add-variant { color: var(--mako); display: flex; align-items: center; gap: 4px; }
+.variant-actions .add-variant svg { width: 14px; height: 14px; }
+.variant-row .link:disabled { opacity: .45; }
+.variant-row.removed .field { opacity: .55; text-decoration: line-through; }
+.variant-row.removed .link { color: var(--mako); }
+.ask p { max-height: 48vh; overflow-y: auto; }

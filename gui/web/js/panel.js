@@ -129,6 +129,8 @@ export class Panel {
     };
     add('needs_fix', this.app.state.old_game ? 'Unpatch' : 'Patch', (m) => m.state === 'needs_fix', 'needs_fix');
     add('error', 'Unreadable', (m) => m.state === 'error', 'error');
+    add('installed', 'Installed', (m) => !m.origin);
+    add('outside', 'Not installed', (m) => !!m.origin);
     add('undo', 'Backups', (m) => m.undo);
     add('patched', 'Compatible', (m) => m.state === 'patched');
     add('dresscode', 'Dresscode', (m) => m.format === 'dresscode' && m.kind !== 'framework');
@@ -143,6 +145,8 @@ export class Panel {
 
   passes(m) {
     const f = this.filter;
+    if (f === 'installed') return !m.origin;
+    if (f === 'outside') return !!m.origin;
     if (f === 'undo') return m.undo;
     if (f === 'dresscode' || f === 'pak') return m.format === f && m.kind !== 'framework';
     if (f === 'needs_fix' || f === 'error' || f === 'patched') return m.state === f;
@@ -183,16 +187,17 @@ export class Panel {
       : (ORDER[a.state] ?? 2) - (ORDER[b.state] ?? 2) || RANK[a.kind] - RANK[b.kind]
         || a.title.localeCompare(b.title, undefined, { numeric: true }));
     const mine = found.filter((m) => m.source === 'made');
-    const dropped = found.filter((m) => m.source === 'drop');
+    const dropped = found.filter((m) => m.source === 'drop' && !m.removed);
+    const removed = found.filter((m) => m.source === 'drop' && m.removed);
     const installed = found.filter((m) => m.source === 'mods' || m.source === 'paks').sort(by);
-    this.shown = [...mine, ...dropped, ...installed].map((m) => m.id);
+    this.shown = [...mine, ...dropped, ...installed, ...removed].map((m) => m.id);
 
     this.watch.disconnect();
     this.visible.clear();
     const section = (name, list) => list.length && [name && h('h3', {}, name),
       h('div', { class: 'grid' }, list.map((m) => this.tile(m)))];
-    const headed = state.classic || mine.length || dropped.length;
-    swap(this.list, section('Just made', mine) || [], section('Opened', dropped) || [], section(headed ? 'Installed' : '', installed) || []);
+    swap(this.list, section('Saved copies · Not installed', mine) || [], section('Opened · Not installed', dropped) || [],
+      section('Installed', installed) || [], section('Removed · Not installed', removed) || []);
     if (!this.shown.length && mods.size) {
       this.list.append(h('div', { class: 'nothing' }, h('b', {}, 'Nothing matches'), h('button', { class: 'link', onclick: () => { this.reset(); this.app.greet(); } }, 'Show everything')));
     }
@@ -222,6 +227,7 @@ export class Panel {
       const who = m.who.join(', ') || (!waiting && { textures: 'Textures', other: 'No model', framework: 'Costume menu' }[m.kind]) || '';
       const status = { needs_fix: `Needs ${verb(this.app.state.old_game).toLowerCase()}`, patched: 'Compatible', none: 'No meshes', checking: 'Checking', error: 'Unreadable' };
       t.title = `${m.title} · ${status[m.state]}${m.undo ? ' · Backup available' : ''}`;
+      t.title += '\n' + (m.origin ? 'Not installed · ' + m.origin_path : 'Installed · ' + m.file);
       t.setAttribute('aria-label', t.title);
       if (this.app.state.classic) {
         const glyph = { costume: 'hanger', weapon: 'sword', textures: 'layers', framework: 'gear' };

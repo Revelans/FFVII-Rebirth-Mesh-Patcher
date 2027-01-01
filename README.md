@@ -103,12 +103,28 @@ and **Ground shadow**.
 | Hide or bring back a hat, coat or buckle | **Edit parts**, then **Save edited copy** |
 | Check the latest output, warnings or errors | **Last result** → **View log** when available |
 
-**Edit parts → Adjust** lets you explore a part before saving a copy.
+The library groups files by installation status. Click the path under a
+mod's title to open its location in Explorer. **Install** copies the selected
+pak set to `End\Content\Paks\~mods` or a single-container costume plugin to
+`End\Mods`. **Patch & install** or **Unpatch & install** converts the staged
+copy for the selected version. Install separate add-ons individually.
+Conflicting files must be removed first. Manage the Dresscode framework
+and custom multi-container plugins separately.
+
+**Uninstall** moves the selected pak set or the whole plugin folder to
+`End\Mesh Patcher\Removed`. Select it to reinstall, or reopen the saved
+folder later. **Settings** links to the recovery folders.
+
+**Edit parts → Adjust** lets you explore a part before saving. On an installed
+mod, check **Update installed mod** to apply changes directly. The previous
+version goes to `End\Mesh Patcher\Backups`. To restore it, uninstall the
+edited version, open the backup folder and install the saved mod.
 
 - Choose **Edited** to review just the parts you changed. Use **Undo**
   (Ctrl+Z) or **Redo** (Ctrl+Y) to step through edits before saving.
   **Show all** restores visibility and keeps your opacity settings.
-- **Opacity** fades the whole part in 3D. Each piece has its own slider
+- **Opacity** fades the whole part in 3D. Drag or type a percentage
+  from 0 to 100. Each piece has its own slider
   relative to the whole part. Two 50% settings give 25% opacity.
   **Saves in game** means the editor can write that fade into the copy.
   Use the main mod without a competing transparency add-on. Check the
@@ -131,6 +147,13 @@ and **Ground shadow**.
   this copy in place of the previous plugin. To add another choice, edit
   the latest copy. This works for outfits that point directly to a mesh
   in a single costume list. Weapon and toggle entries stay unchanged.
+- **Manage variants → Add variant** starts from the selected outfit, even
+  when it is the only one. Give it a new name and optionally edit parts.
+  The original stays in the menu.
+- **Manage variants** also lets you rename outfits and mark several for
+  deletion. Choose **Keep** to cancel a deletion before saving. The
+  confirmation lists the outfits being removed. There is no menu undo
+  after saving. One outfit must remain. Shared assets stay in the plugin.
 
 **Pose studio** appears on compatible Cloud, Barret, Tifa, Aerith, Red XIII
 and Yuffie costumes. The choices depend on the model and your installed game.
@@ -165,7 +188,7 @@ them. **Unpatch** converts meshes for 1.004 even if you have no backups.
 always use this mode. Check **New folder** before saving. Unchecked variants
 in the same download keep their existing mesh layouts, so check each one
 before installing it.
-Conversions, slot changes and part edits also create separate copies beside
+Conversions, slot changes and part edits by default create separate copies beside
 the download or, for installed mods, in the output folder set in Settings.
 
 For a mod with variants, open the **whole folder**. In **Convert to Dresscode**,

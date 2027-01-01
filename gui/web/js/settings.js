@@ -44,6 +44,7 @@ export function settings(app) {
       h('h4', {}, 'Files'),
       row('New versions are saved in', path(s.out_dir), soft('Open', () => app.act('open', { what: 'out' })), soft('Change', () => ask('out'))),
       row('Originals are kept in', path(s.backups), soft('Open', () => app.act('open', { what: 'backups' }))),
+      s.has_game && row('Removed mods and part edit backups', path(s.storage), soft('Open', () => app.act('open', { what: 'storage' }))),
       s.old_backups.map((d) => row('Also looks for originals in', path(d), soft('Forget', () => set({ forget_backup: d })))),
       row('Used an earlier version?', 'Point the app at its folder and it can undo what that one fixed.', soft('Add', () => ask('backup'))),
       !s.classic && [

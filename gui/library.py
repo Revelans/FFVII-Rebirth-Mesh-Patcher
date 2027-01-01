@@ -43,7 +43,7 @@ PEOPLE = {pc: slots.character_name(folder)
 PLAYERS = {t: PEOPLE[pc] for t, (pc, _f) in moddata.PLAYER_TYPES.items()}
 
 # Kept answers from an app that read mods differently are not used.
-FACTS = 6
+FACTS = 7
 
 # What a texture's name says it holds: colours, or a map the game shades with,
 # which looks like nothing on its own.
@@ -144,16 +144,26 @@ def describe(key, utoc):
         art = picture(host, card.get("thumbnail"))
         if art:
             out["art"].append(art)
+    menus = []
+    menu_paths = set()
     for host in of_class(OUTFITS):
         data = mod.package(host)
         if moddata._is_menu_list(data):
             continue
+        variants = []
+        menus.append(variants)
+        menu_paths.update(package_of(n).casefold() for n in zen.ZenPackage(data).names
+                          if n.startswith("/") and "." in n)
         for row in moddata.read_outfits(data):
             out["outfits"] += 1
             pid = cityhash.package_id(package_of(row["skeletal_mesh"]))
             who = PLAYERS.get(row["player_type"].split("::")[-1].upper(), "")
             art = picture(host, row["preview_image"])
             rows.append((pid, row["name"], who, art))
+            variants.append(dict(name=row["name"], pid="%016x" % pid
+                                 if row["skeletal_mesh"] and not row["actor"] else None))
+    if len(menus) == 1 and any(v["pid"] for v in menus[0]):
+        out["variants"] = menus[0]
 
     # --- the models, in the order the menu lists them
     meshes = of_class(preview.skm.SKELETAL_MESH)
@@ -168,8 +178,12 @@ def describe(key, utoc):
 
     for pid, name, who, art in rows:
         add(pid, name.strip() or out["title"], who, art)
+    # Removed rows leave their soft paths in the name table. Preserve the
+    # assets but don't surface them again as unnamed outfits.
+    unused = {p for p in meshes if p not in seen and mod.names[p].casefold() in menu_paths} if seen else set()
+    out["unused"] = ["%016x" % p for p in unused]
+    rest = [p for p in meshes if p not in seen and p not in unused]
     # The petrified copy of a costume is the same model in stone.
-    rest = [p for p in meshes if p not in seen]
     plain = [p for p in rest
              if not mod.names[p].lower().endswith("_condition")]
     for pid in sorted(plain or rest, key=lambda p: mod.names[p].lower()):
@@ -616,12 +630,14 @@ class Library:
             author=f.get("author", ""), note=f.get("note", ""),
             kind=("framework" if patch._is_dresscode(e.key)
                   else f.get("kind", "other")),
-            who=f.get("who", []), models=f.get("models", []),
+            who=f.get("who", []), models=f.get("models", []), variants=f.get("variants", []),
             art=f.get("art", []), menu=f.get("menu", False),
             source=("made" if e.made else "drop" if e.origin
                     else patch.mod_source(e.utoc)),
             format="dresscode" if e.plugin else "pak",
             origin=os.path.basename(e.origin) if e.origin else "",
+            removed=bool(e.origin and config.GAME_DIR and patch._path_under(
+                e.utoc, os.path.join(config.GAME_DIR, "End", "Mesh Patcher", "Removed"))),
             origin_path=e.origin or "", file=e.utoc, undo_dir=e.undo or "",
             relative=(os.path.relpath(e.utoc, e.root) if e.root and os.path.isdir(e.root)
                       else os.path.basename(e.utoc) if e.origin else e.utoc),

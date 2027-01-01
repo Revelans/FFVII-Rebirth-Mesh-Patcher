@@ -258,9 +258,14 @@ class App {
       if (job.made.length && job.state === 'done') {
         this.sheet.close();
         this.panel.reset();
-        const pid = job.kind === 'outfit' && job.results[0]?.entry;
+        const pid = ['outfit', 'update', 'variants'].includes(job.kind) && job.results[0]?.entry;
         const made = pid && job.made.find((id) => this.mods.get(id)?.models.some((m) => m.pid === pid));
-        if (made) this.select(made, this.mods.get(made).models.findIndex((m) => m.pid === pid));
+        if (job.kind === 'update' && this.at === job.made[0]) {
+          if (made) this.which = this.mods.get(made).models.findIndex((m) => m.pid === pid);
+          else if (!this.mod.models[this.which]) this.which = 0;
+          this.detail.show();
+          this.present();
+        } else if (made) this.select(made, this.mods.get(made).models.findIndex((m) => m.pid === pid));
         else this.select(job.made[0]);
         if (job.kind !== 'open') setTimeout(() => this.stage.flash(), 1500);
       } else if (this.panel.filter !== 'all') {

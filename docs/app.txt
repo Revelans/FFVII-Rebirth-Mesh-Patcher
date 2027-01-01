@@ -16,9 +16,16 @@ Fix a costume or weapon mod
    choose where to save them.
 
    In place      Updates your mods and keeps a backup.
-   Save copies   Leaves originals alone. Install the copies yourself.
+   Save copies   Leaves originals alone.
 
 4. Click the button showing how many mods will change.
+
+Install or remove a mod
+
+Click the path under the mod name to find its files. Choose Install
+to copy it into the game. Install separate add-ons one at a time.
+Uninstall moves the files to Removed. Select them to reinstall.
+After restarting, find removed mods and edit backups in Settings.
 
 Undo a change
 
@@ -27,13 +34,21 @@ and click "Restore". If you opened a folder, reopen it first.
 
 More options
 
-In Edit parts, choose Adjust to find smaller pieces. Use Undo to take
-back a change or Edited to review your changes before saving.
+In Edit parts, choose Adjust to find smaller pieces. Drag the slider
+or type a percentage. Use Undo or review your changes with Edited.
+Tick Update installed mod to apply edits directly and keep a backup.
 Sliders marked "Saves in game" carry over to the edited copy. Leave out
 any matching transparency add-on and keep the original for future edits.
 
 For Dresscode outfits, choose Add outfit variant to keep both looks in
-the same menu. Install the new copy in place of the old plugin.
+the same menu. If saving a copy, uninstall the old plugin before
+installing the new copy.
+
+In Manage variants, choose Add variant beside an outfit to keep
+the original and add another look. Name it and edit parts if you like.
+You can also rename outfits or mark them for deletion.
+Choose Keep to cancel a deletion before saving. Once saved, there
+is no Undo. At least one outfit must remain.
 
 Select a mod to change its slot or convert it to or from Dresscode.
 Open Pose studio to try poses, animations and expressions on

@@ -2,10 +2,11 @@
 // can be done with it.
 
 import { address } from './api.js';
-import { h, icon, megabytes, swap } from './dom.js';
+import { h, icon, megabytes, plural, swap } from './dom.js';
 import { places } from './places.js';
 import { review, verb, target } from './batch.js';
 import { parts, inspectMod } from './parts.js';
+import { ask } from './sheet.js';
 
 const KIND = { costume: 'Costume', weapon: 'Weapon', textures: 'Textures', other: 'Extras', framework: 'Costume menu' };
 
@@ -57,6 +58,7 @@ export class Detail {
       h('div', { class: 'kicker' }, [who, m.state !== 'checking' && KIND[m.kind]].filter(Boolean).join('  \u2022  ')),
       h('h1', { class: m.title.length > 26 ? 'long' : '' }, m.title),
       !classic && line,
+      this.location(m),
       h('div', { class: 'verdict' }, h('i', { class: `orb ${m.state}` }), h('div', {}, head, tail && h('span', {}, `, ${tail}`))),
       (m.detail || this.note) && h('div', { class: 'warn' }, icon('warn'), h('div', {}, m.detail || this.note)),
       m.missing.length > 0 && h('div', { class: 'warn' }, icon('warn'), h('div', {}, `Needs ${m.missing.join(' and ')}, which is not installed. Without it, parts of this mod stay grey.`)),
@@ -65,6 +67,43 @@ export class Detail {
       this.actions(m));
     if (classic && fresh) this.el.scrollTop = 0;
     app.lift();
+  }
+
+  location(m) {
+    const { app } = this;
+    const path = m.origin_path || m.file;
+    const relative = !m.origin && path.toLowerCase().startsWith(app.state.game.toLowerCase())
+      ? path.slice(app.state.game.length).replace(/^[\\/]/, '') : path;
+    const place = m.source === 'mods' ? relative.split(/[\\/]/).slice(0, 3).join('\\') : relative;
+    const same = m.origin && [...app.mods.values()].find((other) => !other.origin &&
+      other.file.split(/[\\/]/).pop().toLowerCase() === m.file.split(/[\\/]/).pop().toLowerCase());
+    const install = !!m.origin;
+    const targetVersion = target(app.state.old_game);
+    const action = !install ? 'Uninstall' : m.state === 'needs_fix'
+      ? verb(app.state.old_game) + ' & install' : 'Install';
+    const manage = async () => {
+      if (!app.state.has_game) { app.choose('game'); return; }
+      const plugin = m.format === 'dresscode';
+      const target = plugin ? 'End\\Mods' : 'End\\Content\\Paks\\~mods';
+      const text = install
+        ? ['Close the game first. ', m.state === 'needs_fix' && ('Prepare a copy for game ' + targetVersion + '. '),
+          'Copy ', h('b', {}, m.title), ' to ', h('b', {}, target),
+          plugin ? '? This installs the costume plugin. Dresscode is required.' : '? Only this pak and its matching files will be installed. Install separate add-ons individually.']
+        : ['Close the game first. Move ', plugin && 'the entire plugin folder ', h('b', {}, place),
+          !plugin && ' and its matching files', ' to ', h('b', {}, app.state.storage + '\\Removed'), '?'];
+      if (await ask({ title: action + ' mod?', text, yes: action, no: 'Cancel', warm: !install })) {
+        app.act(install ? 'install' : 'uninstall', { id: m.id });
+      }
+    };
+    const disabled = app.busy || m.state === 'checking';
+    return h('div', { class: 'mod-location' },
+      h('button', { class: 'where', title: path + '\nShow in Explorer', onclick: () => app.act('open', { what: 'mod', id: m.id }) },
+        icon('folder'), h('b', {}, install ? 'Not installed' : 'Installed'), h('span', {}, place)),
+      m.kind !== 'framework' && (same
+        ? h('button', { class: 'link', disabled, title: 'A mod with the same file name is installed', onclick: () => app.select(same.id) }, 'View installed')
+        : install && m.state === 'error'
+          ? h('span', {}, 'Cannot install')
+          : h('button', { class: 'link', disabled, onclick: manage }, install && !app.state.has_game ? 'Find game' : action)));
   }
 
   properties(m, model, size, picker) {
@@ -89,10 +128,97 @@ export class Detail {
       h('div', { class: 'acts' }, h('button', { class: 'soft', onclick: () => app.openMod() }, icon('plus'), 'Open a mod')));
   }
 
+  variants(mod) {
+    const { app } = this;
+    const direct = h('input', { type: 'checkbox', checked: !mod.origin });
+    const save = h('button', { class: 'main' });
+    const note = h('p', { role: 'status' });
+    const rows = mod.variants.map(({ name, pid }, i) => {
+      if (!pid) return { name };
+      const index = mod.models.findIndex((m) => m.pid === pid);
+      const input = h('input', { value: name, maxLength: 72, placeholder: 'Variant name',
+        'aria-label': 'Rename ' + name, onfocus: (e) => e.target.select() });
+      const remove = h('button', { class: 'link', 'aria-description': (i + 1) + ' · ' + name }, 'Delete');
+      const add = index >= 0 && h('button', { class: 'link add-variant', onclick: () => {
+        app.select(mod.id, index);
+        parts(app, mod, { pid, row: i, direct: direct.checked });
+      } }, icon('plus'), 'Add variant');
+      const el = h('div', { class: 'variant-row' },
+        !app.stage.none && index >= 0 && h('button', { class: 'round', title: 'Preview ' + name,
+          'aria-label': 'Preview ' + name, onclick: () => app.select(mod.id, index) }, icon('eye')),
+        h('label', { class: 'field' }, h('span', {}, (i + 1) + ' · ' + name), input),
+        h('div', { class: 'variant-actions' }, add, remove));
+      remove.onclick = () => {
+        input.disabled = !input.disabled;
+        el.classList.toggle('removed', input.disabled);
+        remove.textContent = input.disabled ? 'Keep' : 'Delete';
+        update();
+      };
+      input.oninput = () => update();
+      return { name, number: i + 1, input, remove, add, el };
+    });
+    const names = () => rows.map(({ input, name }) => !input ? name : input.disabled ? null
+      : input.value === name ? name : input.value.trim());
+    const deleted = () => rows.filter((row) => row.input?.disabled);
+    const update = () => {
+      const values = names();
+      const kept = rows.filter((r) => r.input && !r.input.disabled);
+      const count = deleted().length;
+      const changed = values.filter((v, i) => v !== null && v !== rows[i].name).length;
+      let error = '';
+      rows.forEach(({ name, input, remove, add }, i) => {
+        if (!input) return;
+        if (add) {
+          add.disabled = !!(count || changed || app.busy);
+          add.title = count || changed ? 'Save or revert your changes first' : 'Create another look from ' + name;
+        }
+        remove.disabled = kept.length === 1 && !input.disabled;
+        remove.title = remove.disabled ? 'Keep at least one variant' : '';
+        const v = values[i];
+        const invalid = v !== null && v !== name && (!v || values.some((x, j) =>
+          i !== j && x !== null && x.trim().toLowerCase() === v.toLowerCase()));
+        input.setAttribute('aria-invalid', String(invalid));
+        if (invalid) error = v ? 'Give each variant a different name.' : 'Enter a variant name.';
+      });
+      save.disabled = !!error || !(count || changed) || app.busy;
+      save.textContent = direct.checked ? 'Update installed set' : 'Save edited copy';
+      note.textContent = error || (count ? plural(count, 'variant') + ' marked for deletion. This cannot be undone after saving.'
+        : direct.checked ? 'Close the game first. A backup will be kept.' : 'The original set stays unchanged.');
+    };
+    direct.onchange = update;
+    app.sheet.open({
+      title: 'Manage variants', about: mod.id,
+      text: 'Add a variant to keep the original outfit. Edit a name below to rename it.',
+      body: [h('h4', {}, mod.title), rows.map((r) => r.el)],
+      foot: [!mod.origin && h('label', { class: 'part-destination' }, direct, 'Update installed mod · Keep a backup'), save, note],
+    });
+    const body = app.sheet.body;
+    body.addEventListener('busy', () => {
+      body.inert = direct.disabled = !!app.busy;
+      update();
+    });
+    save.onclick = async () => {
+      const gone = deleted();
+      if (gone.length && !await ask({
+        title: gone.length === 1 ? 'Delete this variant?' : 'Delete these variants?',
+        text: ['Remove ', h('b', {}, gone.map((r) => '#' + r.number + ' “' + r.name + '”').join(', ')),
+          direct.checked ? ' from the installed costume set? Close the game first.' : ' from the saved copy?',
+          ' This cannot be undone.'],
+        yes: 'Delete and save', no: 'Keep editing', warm: true,
+      })) return;
+      if (!app.sheet.isOpen || body !== app.sheet.body || save.disabled) return;
+      save.disabled = true;
+      if (!await app.act('variants', { id: mod.id, stamp: mod.stamp, names: names(), direct: direct.checked })) update();
+    };
+    update();
+  }
+
   browse(group) {
     const { app } = this;
     app.sheet.open({
       title: 'Models and variants', about: app.at,
+      foot: app.mod.variants?.length ? [h('button', { class: 'main', disabled: app.busy,
+        onclick: () => this.variants(app.mod) }, 'Manage variants')] : null,
       text: app.state.classic ? 'Choose a model or file. Patching applies to the whole mod file.' : 'Choose a preview. Patching applies to the whole mod file.',
       body: group.map((m) => [
         h('div', { class: 'source' }, m.relative),
@@ -117,6 +243,7 @@ export class Detail {
     if (m.undo) primary.push(button('undo', 'Restore', () => review(app, true, m)));
     if (m.kind !== 'framework' && !['checking', 'error'].includes(m.state)) {
       if (m.format === 'dresscode') {
+        if (m.variants?.length) primary.push(button('layers', 'Manage variants', () => this.variants(m)));
         primary.push(button('pin', 'Convert to pak', () => places(app, m, 'to_pak')));
       } else {
         primary.push(button('hanger', 'Convert to Dresscode', () => app.act('draft', { id: m.id })));

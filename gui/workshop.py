@@ -26,7 +26,7 @@ from formats import moddata
 from formats import template
 from meshedit import meshparts
 
-from gui import library
+from gui import installation, library
 from gui import opacity
 from gui import outfit
 from gui import pictures
@@ -655,7 +655,44 @@ def _picture(folder, name, data):
 # Parts
 # ---------------------------------------------------------------------------
 
-def without(entry, off, job, options, lib, cuts=None, masks=None, variant=None):
+def variants(entry, names, direct, job, options, lib):
+    """Rewrite only the registration asset. Other outfits may share every mesh."""
+    job.harmless = True
+    with preview.lock_for(entry.utoc):
+        if direct:
+            installation.layout(entry)
+        plugin = analyse.find_uplugin(entry.utoc)
+        if not plugin or library.stamp(entry.utoc) != entry.stamp:
+            raise Problem("The costume set changed. Refresh the list and try again.")
+        chunk, data, focus = outfit.revise(entry.utoc, names)
+        src = os.path.dirname(plugin)
+        folder, base = os.path.split(os.path.splitext(entry.utoc)[0])
+        stage = job.temp()
+        job.step("Writing the costume list")
+        toc = iostore.Toc(entry.utoc)
+        try:
+            repack.write(toc, {chunk: data}, stage, base, folder)
+        finally:
+            toc.close()
+        edited = os.path.join(stage, base + ".utoc")
+        job.step("Checking the saved menu")
+        if outfit.choices(edited)[1] != [n for n in names if n is not None]:
+            raise Problem("The saved costume list could not be verified.")
+        job.result(entry.title, entry=focus)
+        if direct:
+            job.harmless = False
+            installation.update(entry, edited, job, lib)
+        else:
+            made = os.path.join(job.temp(), (convert.folder_name(entry.title) or entry.key) + " (variants)")
+            dst = os.path.join(made, os.path.basename(src))
+            shutil.copytree(src, dst)
+            for ext in TRIPLE:
+                shutil.move(os.path.join(stage, base + ext),
+                            os.path.join(dst, os.path.relpath(folder, src), base + ext))
+            deliver(made, home_for(entry, options), job, lib, entry.title)
+
+
+def without(entry, off, job, options, lib, cuts=None, masks=None, variant=None, direct=False):
     """
     A copy of the mod with parts of its models switched off. `off` is
     {package ID: [part numbers]}, counted in the order the model stores them.
@@ -663,6 +700,8 @@ def without(entry, off, job, options, lib, cuts=None, masks=None, variant=None):
     cuts = cuts or {}
     if not cuts.keys() <= off.keys():
         raise Problem("The models changed. Reopen the editor.")
+    if direct:
+        installation.layout(entry)
     uplugin = analyse.find_uplugin(entry.utoc)
     if variant and (not uplugin or set(off) - {variant["pid"]}):
         raise Problem("Choose one Dresscode outfit for the new variant.")
@@ -686,10 +725,12 @@ def without(entry, off, job, options, lib, cuts=None, masks=None, variant=None):
     new = {}
     try:
         seen = set()
-        index = opacity.Index(toc) if masks else None
+        index = opacity.Index(toc) if masks or variant else None
         meshes = meshparts.read_container(toc, index)
         if masks:
             index.write(opacity.plan(index, meshes, masks), new)
+        elif variant:
+            index.identify(meshes)
         for m in meshes:
             pid = "%016x" % toc.package_id(m["chunk"])
             parts = off.get(pid)
@@ -718,12 +759,17 @@ def without(entry, off, job, options, lib, cuts=None, masks=None, variant=None):
                 new[m["chunk"]] = edited
         if seen != set(off):
             raise Problem("The models changed. Reopen the editor.")
-        if not new:
+        if not new and not variant:
             raise Problem("Nothing to change: the mod is like that already.")
         folder, base = os.path.split(os.path.splitext(utoc)[0])
         staged = job.temp()
         if variant:
-            new_pid = outfit.write(toc, new, variant, folder, base, staged, job)
+            # Even an unchanged duplicate needs its own editable coverage
+            # textures, or a later fade would also affect the original.
+            coverage = {toc.package_id(index.exports[int(p["mask"], 16)])
+                        for m in meshes if toc.package_id(m["chunk"]) == int(variant["pid"], 16)
+                        for p in m["parts"] if p.get("mask")}
+            new_pid = outfit.write(toc, new, variant, folder, base, staged, job, coverage)
         else:
             repack.write(toc, new, staged, base, folder, copy_pak=False)
     finally:
@@ -737,4 +783,8 @@ def without(entry, off, job, options, lib, cuts=None, masks=None, variant=None):
         if not labels or choices.get(new_pid) != variant["name"].strip():
             raise Problem("The finished plugin did not contain the new outfit.")
         job.result(choices[new_pid], entry=new_pid)
-    deliver(made, home_for(entry, options), job, lib, entry.title)
+    if direct:
+        job.harmless = False
+        installation.update(entry, utoc, job, lib)
+    else:
+        deliver(made, home_for(entry, options), job, lib, entry.title)
