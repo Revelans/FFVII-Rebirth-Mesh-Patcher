@@ -12,7 +12,7 @@ import { OutputPass } from '../vendor/three/addons/postprocessing/OutputPass.js'
 import { floor } from './backdrop.js';
 import { studio, lamps, lightStage, shimmer } from './lighting.js';
 import { Lifestream, currents, motes } from './lifestream.js';
-import { makeShared, highlight, prepare } from './materials.js';
+import { makeShared, highlight, prepare, shadowOf } from './materials.js';
 import { load } from './loader.js';
 import { MotionControls } from './motion-controls.js';
 import { stand } from './stance.js';
@@ -227,10 +227,12 @@ export class Stage {
     if (model.twin) return;
     const twin = model.group.clone(false);
     for (const part of model.meshes) {
-      const copy = part.clone();
-      copy.castShadow = copy.receiveShadow = false;
-      if (copy.renderOrder) copy.renderOrder = 0.5;
+      const copy = reflection(part);
       twin.add(copy);
+      for (const child of part.fades?.values() || []) {
+        child.twin = reflection(child);
+        copy.add(child.twin);
+      }
     }
     parent.add(twin);
     model.twin = twin;
@@ -346,6 +348,9 @@ export class Stage {
 
   enter(model) {
     this.model = model;
+    model.info.parts.forEach((p, i) => {
+      if (p.opacity < 100) this.setPart(i, !p.off, p.opacity);
+    });
     this.weaponFit = 1;
     this.fitView = null;
     const { shared } = this;
@@ -391,21 +396,82 @@ export class Stage {
     this.rouse(1);
   }
 
-  setPart(i, on) {
+  setPart(i, on, opacity = 100, cut = null, fades = null) {
     const { model } = this;
     if (!model) return;
-    model.meshes[i].visible = on;
-    if (model.twin) model.twin.children[i].visible = on;
+    const mesh = model.meshes[i], g = mesh.geometry;
+    const { start, count } = model.info.parts[i];
+    const changed = (fades?.size || 0) !== (mesh.fades?.size || 0)
+      || (fades && [...fades.keys()].some((piece) => !mesh.fades?.has(piece)));
+    if (changed || (mesh.cut !== cut && (cut || mesh.cut))) {
+      // The original index and all vertex attributes are shared by every
+      // section. Keep a private index only for sections we actually edit.
+      if (g.index === model.index) g.setIndex(new THREE.BufferAttribute(new Uint32Array(count), 1));
+      const dst = g.index.array, src = model.triangles;
+      dst.set(src.subarray(start, start + count));
+      for (const { runs } of [...(cut || []), ...(fades?.keys() || [])]) {
+        for (let j = 0; j < runs.length; j += 2) {
+          const at = runs[j] * 3;
+          dst.fill(dst[at], at, runs[j + 1] * 3);
+        }
+      }
+      g.setDrawRange(0, count);
+      g.index.needsUpdate = true;
+      mesh.cut = cut;
+    }
+    const twin = model.twin?.children[i];
+    fadeMesh(mesh, twin, on, opacity);
+    // Only pieces with a custom fade need another draw. Keep their index
+    // buffers across slider events and share the parent rig and attributes.
+    for (const [piece, child] of mesh.fades || []) {
+      if (!fades?.has(piece)) {
+        child.disposePiece();
+        mesh.fades.delete(piece);
+      }
+    }
+    for (const [piece, value] of fades || []) {
+      mesh.fades ||= new Map();
+      let child = mesh.fades.get(piece);
+      if (!child) {
+        child = mesh.clone(false);
+        child.material = mesh.original || mesh.material;
+        child.geometry = pieceGeometry(model, i, piece);
+        child.customDepthMaterial = shadowOf(child.material, this.shared);
+        mesh.add(child);
+        if (twin) {
+          child.twin = reflection(child);
+          twin.add(child.twin);
+        }
+        child.disposePiece = () => {
+          child.removeFromParent();
+          child.twin?.removeFromParent();
+          child.geometry.attributes = {};
+          child.geometry.dispose();
+          child.customDepthMaterial.dispose();
+          if (child.original) child.material.dispose();
+        };
+        mesh.fades.set(piece, child);
+      }
+      fadeMesh(child, child.twin, !cut?.includes(piece), opacity * value / 100);
+    }
   }
 
   // Light up one part, for the list of parts next to it.
-  point(i) {
+  point(i, piece) {
+    if (this.pointer?.pieceGeometry) {
+      const g = this.pointer.pieceGeometry;
+      g.attributes = {}; // borrowed from the model
+      g.dispose();
+    }
     this.pointer?.removeFromParent();
     this.pointer = null;
     const mesh = this.model?.meshes[i];
     if (!mesh) return;
     this.pointing ||= highlight(this.shared);
     this.pointer = mesh.clone(false);
+    if (piece) {
+      this.pointer.geometry = this.pointer.pieceGeometry = pieceGeometry(this.model, i, piece);
+    }
     this.pointer.material = this.pointing;
     this.pointer.visible = true;
     this.pointer.castShadow = this.pointer.receiveShadow = false;
@@ -648,5 +714,63 @@ export class Stage {
     this.renderer.info.reset();
     this.stream.render(this.renderer, dt, this.flow, this.stir);
     this.composer.render(dt);
+  }
+}
+
+function reflection(mesh) {
+  const copy = mesh.clone(false);
+  copy.castShadow = copy.receiveShadow = false;
+  if (copy.renderOrder) copy.renderOrder = 0.5;
+  return copy;
+}
+
+function pieceGeometry(model, i, piece) {
+  const { start } = model.info.parts[i], src = model.triangles;
+  const index = new Uint32Array(piece.count * 3);
+  for (let j = 0, at = 0; j < piece.runs.length; j += 2) {
+    const a = start + piece.runs[j] * 3, b = start + piece.runs[j + 1] * 3;
+    index.set(src.subarray(a, b), at);
+    at += b - a;
+  }
+  const g = new THREE.BufferGeometry();
+  g.attributes = { ...model.meshes[i].geometry.attributes };
+  g.setIndex(new THREE.BufferAttribute(index, 1));
+  g.boundingSphere = model.meshes[i].geometry.boundingSphere;
+  return g;
+}
+
+function fadeMesh(mesh, twin, on, opacity) {
+  // Keep the same depth writes, face culling and multisample coverage
+  // across 100%. Solid textures can store unrelated data in their alpha.
+  if (opacity < 100 && !mesh.original) {
+    const base = mesh.original = mesh.material;
+    const m = mesh.material = base.clone();
+    m.defines = { ...base.defines }; // includes STRANDS and fabric detail
+    m.onBeforeCompile = base.onBeforeCompile;
+    m.customProgramCacheKey = base.customProgramCacheKey;
+    if (!base.transparent) {
+      m.blending = THREE.CustomBlending;
+      m.blendSrc = THREE.ConstantAlphaFactor;
+      m.blendDst = THREE.OneMinusConstantAlphaFactor;
+    }
+  }
+  if (mesh.original) {
+    if (mesh.original.transparent) mesh.material.opacity = mesh.original.opacity * opacity / 100;
+    else mesh.material.blendAlpha = opacity / 100;
+    mesh.customDepthMaterial.fade.value = opacity / 100;
+    if (opacity === 100) {
+      mesh.material.dispose();
+      mesh.material = mesh.original;
+      mesh.original = null;
+    }
+  }
+  mesh.visible = on;
+  mesh.castShadow = !mesh.material.transparent;
+  // Draw faded solids after the surfaces they reveal.
+  mesh.renderOrder = mesh.material.transparent ? 2 : mesh.original ? 1 : 0;
+  if (twin) {
+    twin.visible = on;
+    twin.material = mesh.material;
+    twin.renderOrder = mesh.renderOrder ? 0.5 : 0;
   }
 }

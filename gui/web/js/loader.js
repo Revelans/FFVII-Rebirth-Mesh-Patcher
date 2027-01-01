@@ -40,6 +40,8 @@ export async function texture(args, { srgb = false, sharp = 8 } = {}, signal) {
     t.unpackAlignment = 1;
   }
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.coverage = info.coverage;
+  t.graded = info.graded;
   t.magFilter = THREE.LinearFilter;
   t.minFilter = mips.length > 1 || t.generateMipmaps
     ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
@@ -160,6 +162,10 @@ export class Model {
         maps[role] = got.get(want(role, pid).key);
       }
       const parts = info.parts.filter((p) => p.material === i);
+      if (spec.coverageSurface && maps.coverage?.coverage) {
+        for (const part of parts) part.opacity = maps.coverage.coverage;
+        delete maps.coverage;
+      }
       this.materials[i] = surface(spec, maps, this.shared, {
         paired: parts.every((p) => p.paired),
         fine: !!this.attributes.uv2,
@@ -197,6 +203,8 @@ export class Model {
     this.weapon?.dispose();
     this.skeleton?.dispose();
     for (const m of this.meshes) {
+      for (const child of m.fades?.values() || []) child.disposePiece();
+      if (m.original) m.material.dispose();
       m.geometry.dispose();
       m.customDepthMaterial.dispose();
     }
@@ -209,6 +217,9 @@ export class Model {
 export async function load(id, pid, { largest = 2048, shared, signal, take, motion = false } = {}) {
   const info = await block('model', motion ? { id, pid, motion: 1 } : { id, pid }, signal);
   const model = new Model(info, shared);
+  // The upload buffer is transferred away. Keep only the triangle indices
+  // for picking pieces on editable mods in the live viewer.
+  if (motion && id && info.editable) model.triangles = model.index.array.slice();
   model.id = id;
   model.pid = pid;
   try {

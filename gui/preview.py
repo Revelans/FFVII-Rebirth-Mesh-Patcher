@@ -493,7 +493,20 @@ def texture(world, pid, largest=2048):
         buffers[f"mip{len(out) - 1}"] = raw
     if not out:
         return None
-    return pack(dict(format=kind, mips=out), buffers)
+    info = dict(format=kind, mips=out)
+    if kind == "bc1" and isinstance(src, Mod):
+        from gui.opacity import block_for, level
+        raw = buffers["mip0"]
+        value = level(raw[:8])
+        if value:
+            blocks = np.frombuffer(raw, "<u8")
+            if np.all(blocks == blocks[0]):
+                info["coverage"] = value
+            elif raw[:8] == block_for(value):
+                # A saved piece edit contains several flat coverage levels.
+                known = {int.from_bytes(block_for(k), "little") for k in range(1, 101)}
+                info["graded"] = all(int(b) in known for b in np.unique(blocks))
+    return pack(info, buffers)
 
 
 # ---------------------------------------------------------------------------
@@ -614,6 +627,8 @@ def _mod_material(world, src, pid, depth=0):
         return None
 
     parent = imported(props.get("Parent"))
+    out["coverageSurface"] = any(n.startswith("/Game/Renderer/MaterialInstance/Surface/RMI_Surface_")
+                                 and "_Coverage" in n for n in pkg.names)
     if parent and depth < 4:
         if parent[0] is not game():
             base = _mod_material(world, *parent, depth + 1)

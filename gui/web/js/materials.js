@@ -240,12 +240,18 @@ export function shadowOf(material, shared) {
     alphaMap: material.alphaMap, map: material.map,
     alphaTest: material.alphaMap ? 0.5 : 0, side: THREE.DoubleSide,
   });
+  depth.fade = { value: 1 };
   depth.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, shared);
+    shader.uniforms.uPartFade = depth.fade;
     shader.vertexShader = movingVertex(shader.vertexShader);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', REVEAL_HEAD)
-      .replace('#include <clipping_planes_fragment>', REVEAL)
+      .replace('#include <common>', 'uniform float uPartFade;\n' + REVEAL_HEAD)
+      .replace('#include <clipping_planes_fragment>', REVEAL + `
+        // Stable coverage in shadow-map space, softened by PCF.
+        if (uPartFade < 1.0 && fract(52.9829189 * fract(dot(gl_FragCoord.xy,
+            vec2(0.06711056, 0.00583715)))) >= uPartFade) discard;
+      `)
       .replace(...ALPHA)
       .replace(...CUT);
   };
@@ -316,7 +322,8 @@ export function surface(spec, maps, shared, { paired = false, fine = false, head
   if (maps.coverage) {
     m.alphaTest = 0.42;
     m.alphaToCoverage = true;
-    if (kind === 'hair' || kind === 'brow') has('STRANDS', kind === 'hair' ? '0.25' : '0.0');
+    if (spec.coverageSurface && maps.coverage.graded) has('STRANDS', '0.0');
+    else if (kind === 'hair' || kind === 'brow') has('STRANDS', kind === 'hair' ? '0.25' : '0.0');
   } else if (maps.opacity) {
     m.transparent = true;
     m.depthWrite = false;

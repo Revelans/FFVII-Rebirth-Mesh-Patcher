@@ -9,7 +9,29 @@ import iostore
 import patch
 from meshedit import meshparts
 
-from gui import preview
+from gui import opacity, preview
+from gui.server import Problem
+
+
+def pieces(entry, pid, section, grid=None):
+    with preview.lock_for(entry.utoc):
+        data = preview.open_mod(entry.utoc).package(pid)
+    if data:
+        payload, _ = preview._payload(data)
+        if payload:
+            try:
+                mesh = meshparts.read_export(payload, 0, payload, {})
+                found = meshparts.pieces(payload, mesh, section)
+                if grid and len(found["groups"]) > 1:
+                    bounds = opacity.regions(payload, mesh, section, found)
+                    if bounds is not None:
+                        rects = opacity.boxes(bounds, *grid)
+                        for k, group in enumerate(found["groups"]):
+                            group["separate"] = opacity.separate(rects, k)
+                return found
+            except meshparts.Unreadable as ex:
+                raise Problem(str(ex))
+    raise Problem("The model changed. Reopen the editor.")
 
 
 def inspect(entry):
@@ -39,7 +61,9 @@ def parts(entry):
     with preview.lock_for(entry.utoc):
         toc = iostore.Toc(entry.utoc)
         try:
-            meshes = meshparts.read_container(toc)
+            index = opacity.Index(toc)
+            meshes = meshparts.read_container(toc, index)
+            index.identify(meshes)
             for mesh in meshes:
                 mesh["pid"] = "%016x" % toc.package_id(mesh["chunk"])
         finally:
@@ -58,10 +82,11 @@ def parts(entry):
         # exports share a package. The GUI saves by package ID, so it
         # cannot safely change just one of those exports.
         rows = [dict(number=next(numbers), slot=p["slot"], material=p["material"],
+                     mask=p.get("mask"), opacity=p.get("opacity", 100), grid=p.get("grid"),
                      triangles=p["triangles"], disabled=p["disabled"])
                 for p in m["parts"]] if not issue else []
         if not issue and packages[m["pid"]] > 1:
             issue = "This package stores several models that cannot be edited separately."
         result.append(dict(pid=m["pid"], name=m["export"], path=m["package"] or m["path"],
-                           parts=rows, issue=issue))
+                           parts=rows, issue=issue, split=bool(m.get("buffers"))))
     return dict(meshes=result)

@@ -103,6 +103,26 @@ and **Ground shadow**.
 | Hide or bring back a hat, coat or buckle | **Edit parts**, then **Save edited copy** |
 | Check the latest output, warnings or errors | **Last result** → **View log** when available |
 
+**Edit parts → Adjust** lets you explore a part before saving a copy.
+
+- **Opacity** fades the whole part in 3D. Each piece has its own slider
+  relative to the whole part. Two 50% settings give 25% opacity.
+  **Saves in game** means the editor can write that fade into the copy.
+  Use the main mod without a competing transparency add-on. Check the
+  preview for gaps where the artist left out covered geometry.
+- Game opacity uses a mod's own solid grayscale DXT1 **Coverage** texture.
+  Parts sharing a mask fade together. Individual pieces need separate areas
+  on the mask. At a distance, areas that merge use the whole part's level.
+  The slider sets coverage, so the exact appearance depends on the game.
+  Other fades are preview only. Keep the original for further edits after
+  saving individual fades, since the resulting mask is no longer solid.
+- **Find separate pieces** looks for disconnected geometry within a
+  single section on models with one inline level of detail. Hover to
+  highlight a piece or use **Solo** to isolate it within that part.
+  Joined surfaces stay together. Classic mode also supports piece editing.
+- **Save edited copy** keeps whole parts reversible. For individual pieces,
+  it collapses their triangles in the copy. Keep the original to get them back.
+
 **Pose studio** appears on compatible Cloud, Barret, Tifa, Aerith, Red XIII
 and Yuffie costumes. The choices depend on the model and your installed game.
 

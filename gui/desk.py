@@ -71,7 +71,7 @@ class Desk:
         self.key = secrets.token_urlsafe(24)
         self.found = dict(game=config.GAME_DIR, oodle=config.OODLE_DLL)
         for table, names in (
-                (self.server.get, "state mods model motion texture art portrait places inspect parts"),
+                (self.server.get, "state mods model motion texture art portrait places inspect parts pieces"),
                 (self.server.post, "awake show refresh keep fix undo stop batch "
                                    "forget settings choose open draft picture "
                                    "publish discard to_pak move without search "
@@ -325,6 +325,11 @@ class Desk:
     def do_parts(self, args):
         return inspection.parts(self.entry(args))
 
+    def do_pieces(self, args):
+        grid = [int(args[k]) for k in ("w", "h")] if "w" in args else None
+        return inspection.pieces(self.entry(args), pid_of(args.get("pid")),
+                                 int(args["section"]), grid)
+
     def do_batch(self, args):
         self.ready()
         self.idle()
@@ -492,9 +497,13 @@ class Desk:
         e = self.entry(args)
         off = {str(k): [int(n) for n in v]
                for k, v in (args.get("off") or {}).items()}
+        cuts = {pid: {int(i): dict(stamp=s["stamp"], hidden=list(map(int, s["hidden"])))
+                      for i, s in sections.items()}
+                for pid, sections in (args.get("cuts") or {}).items()}
         return self.started(self.jobs.start(
-            "parts", "Leaving parts out",
-            lambda job: workshop.without(e, off, job, self.options, self.library)))
+            "parts", "Saving edited copy",
+            lambda job: workshop.without(e, off, job, self.options, self.library,
+                                         cuts, args.get("masks"))))
 
     # -- pak to Dresscode, in two steps with a form between them --------------
 

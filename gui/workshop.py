@@ -27,6 +27,7 @@ from formats import template
 from meshedit import meshparts
 
 from gui import library
+from gui import opacity
 from gui import pictures
 from gui import preview
 from gui import settings
@@ -653,15 +654,18 @@ def _picture(folder, name, data):
 # Parts
 # ---------------------------------------------------------------------------
 
-def without(entry, off, job, options, lib):
+def without(entry, off, job, options, lib, cuts=None, masks=None):
     """
     A copy of the mod with parts of its models switched off. `off` is
     {package ID: [part numbers]}, counted in the order the model stores them.
     """
+    cuts = cuts or {}
+    if not cuts.keys() <= off.keys():
+        raise Problem("The models changed. Reopen the editor.")
     uplugin = analyse.find_uplugin(entry.utoc)
     name = convert.folder_name(entry.title) or entry.key
     job.harmless = True
-    made = os.path.join(job.temp(), f"{name} (parts left out)")
+    made = os.path.join(job.temp(), name + (" (edited)" if masks else " (parts left out)"))
     job.step("Copying the mod")
     with preview.lock_for(entry.utoc):
         if uplugin:
@@ -671,12 +675,16 @@ def without(entry, off, job, options, lib):
             utoc = os.path.join(dst, os.path.relpath(entry.utoc, src))
         else:
             utoc = copy_mod(entry.utoc, made)
-    job.step("Switching parts off")
+    job.step("Applying part edits")
     toc = iostore.Toc(utoc)
     new = {}
     try:
         seen = set()
-        for m in meshparts.read_container(toc):
+        index = opacity.Index(toc) if masks else None
+        meshes = meshparts.read_container(toc, index)
+        if masks:
+            index.write(opacity.plan(index, meshes, masks), new)
+        for m in meshes:
             pid = "%016x" % toc.package_id(m["chunk"])
             parts = off.get(pid)
             if parts is None:
@@ -695,7 +703,12 @@ def without(entry, off, job, options, lib):
             data = new.get(m["chunk"]) or toc.read(m["chunk"])
             edited, changed = meshparts.apply(
                 data, meshparts.wanted(m, set(parts)))
-            if changed:
+            if cuts.get(pid):
+                try:
+                    edited = meshparts.remove_pieces(edited, m, cuts[pid])
+                except meshparts.Unreadable as ex:
+                    raise Problem(str(ex))
+            if changed or cuts.get(pid):
                 new[m["chunk"]] = edited
         if seen != set(off):
             raise Problem("The models changed. Reopen the editor.")

@@ -23,6 +23,7 @@ out every flag to set. A mesh whose levels cannot all be found is reported with
 would reappear as the camera pulls back, which looks like the tool being broken.
 """
 
+import hashlib
 import struct
 
 import matpack
@@ -38,11 +39,11 @@ class Unreadable(Exception):
 
 
 def _slot_table(data, resolve):
-    """{slot index: (slot name, material package)} for one mesh package."""
+    """{slot index: (slot name, material package, import)} for one mesh package."""
     out = {}
     for i, (slot, imp, _off) in enumerate(matpack.material_slots(data)):
         target = resolve.get(imp)
-        out[i] = (slot, target[0] if target else "")
+        out[i] = (slot, target[0] if target else "", imp)
     return out
 
 
@@ -102,12 +103,14 @@ def read_export(data, payload_start, payload, slots):
             sec, layout = meshfix.parse_section_bounds(payload, o, has_dup)
         except Exception as ex:
             raise Unreadable(f"section {_s} did not parse: {ex}")
-        slot, material = slots.get(sec["material_index"], ("", ""))
+        slot, material, imp = slots.get(sec["material_index"], ("", "", None))
         flag_at = payload_start + layout["dup_end"]
         parts.append(dict(
+            start=sec["base_index"],
             slot_index=sec["material_index"],
             slot=slot or f"slot {sec['material_index']}",
             material=material,
+            material_id=imp,
             triangles=sec["n_triangles"],
             vertices=sec["n_vertices"],
             disabled=bool(struct.unpack_from("<I", data, flag_at)[0]),
@@ -119,8 +122,84 @@ def read_export(data, payload_start, payload, slots):
         further = [(payload_start + at,
                     [k for k, p in enumerate(parts) if p["slot_index"] == slot])
                    for slot, at in further]
-    return dict(n_lods=lod["n_lods"], old_format=has_dup, parts=parts,
+    buffers = None
+    if lod["n_lods"] == 1 and lod["inlined"]:
+        buf = meshfix._walk_vertex_buffers(payload, o)
+        if (buf and buf["n_index"] == sum(p["triangles"] for p in parts) * 3
+                and buf["pos_at"] + 12 * buf["n_verts"] <= len(payload)
+                and struct.unpack_from("<II", payload, buf["pos_at"] - 8)
+                == (12, buf["n_verts"])):
+            buffers = (payload_start + buf["index_at"], buf["index_size"],
+                       payload_start + buf["pos_at"], buf["n_verts"])
+    return dict(n_lods=lod["n_lods"], old_format=has_dup, parts=parts, buffers=buffers,
                 further=further)
+
+
+def pieces(data, mesh, section):
+    """Connected triangles, largest first. Weld exact positions across UV
+    and normal seams. Runs are relative to this section, in triangles."""
+    if not mesh.get("buffers") or not 0 <= section < len(mesh["parts"]):
+        raise Unreadable("This model cannot be split safely.")
+    start, width, pos, count = mesh["buffers"]
+    part = mesh["parts"][section]
+    start += part["start"] * width
+    view = memoryview(data)
+    indices = view[start:start + part["triangles"] * 3 * width]
+    stamp = hashlib.sha256(view[pos:pos + count * 12])
+    stamp.update(indices)
+    parent, welded = {}, {}
+
+    def root(v):
+        if v not in parent:
+            if v >= count:
+                raise Unreadable("Invalid vertex in this part.")
+            key = struct.unpack_from("<fff", data, pos + v * 12)
+            parent[v] = welded.setdefault(key, v)
+        while v != parent[v]:
+            parent[v] = parent[parent[v]]
+            v = parent[v]
+        return v
+
+    triangle = struct.Struct("<3H" if width == 2 else "<3I")
+    for a, b, c in triangle.iter_unpack(indices):
+        if a != b and a != c and b != c:
+            r = root(a)
+            parent[root(b)] = r
+            parent[root(c)] = r
+    groups = {}
+    for i, (a, b, c) in enumerate(triangle.iter_unpack(indices)):
+        if a == b or a == c or b == c:
+            continue  # already removed in a previous copy
+        group = groups.setdefault(root(a), dict(count=0, runs=[]))
+        group["count"] += 1
+        runs = group["runs"]
+        if runs and runs[-1] == i:
+            runs[-1] += 1
+        else:
+            runs.extend((i, i + 1))
+    return dict(stamp=stamp.hexdigest(),
+                groups=sorted(groups.values(), key=lambda g: -g["count"]))
+
+
+def remove_pieces(data, mesh, cuts):
+    """Collapse omitted triangles in place. Never trust client byte offsets."""
+    out = bytearray(data)
+    for section, selection in cuts.items():
+        found = pieces(data, mesh, section)
+        groups = found["groups"]
+        hidden = set(selection["hidden"])
+        if (selection["stamp"] != found["stamp"] or not hidden
+                or len(hidden) >= len(groups) or min(hidden) < 0
+                or max(hidden) >= len(groups)):
+            raise Unreadable("The pieces changed. Reopen the editor.")
+        start, width, _, _ = mesh["buffers"]
+        start += mesh["parts"][section]["start"] * width
+        for k in hidden:
+            runs = iter(groups[k]["runs"])
+            for first, end in zip(runs, runs):
+                at = start + first * 3 * width
+                out[at:start + end * 3 * width] = data[at:at + width] * (3 * (end - first))
+    return bytes(out)
 
 
 def wanted(mesh, off):
@@ -136,7 +215,7 @@ def wanted(mesh, off):
     return out
 
 
-def _mesh_index(toc):
+def _mesh_index(toc, index=None):
     chunks, resolve = [], {}
     for i in range(toc.n):
         if toc.chunk_ids[i][11] != 2:
@@ -147,7 +226,11 @@ def _mesh_index(toc):
             try:
                 pkg = zen.ZenPackage(toc.read(i))
             except Exception:
+                if index:
+                    index.incomplete = True
                 continue
+        if index:
+            index.record(i, pkg)
         if any(e["cls"] == skm.SKELETAL_MESH for e in pkg.exports):
             chunks.append(i)
         try:
@@ -157,7 +240,7 @@ def _mesh_index(toc):
     return chunks, resolve
 
 
-def read_container(toc):
+def read_container(toc, index=None):
     """
     Every skeletal mesh in a container, described as parts.
 
@@ -168,7 +251,7 @@ def read_container(toc):
     odd one is still worth working on.
     """
     out = []
-    chunks, resolve = _mesh_index(toc)
+    chunks, resolve = _mesh_index(toc, index)
     for i in chunks:
         try:
             data = toc.read(i)
