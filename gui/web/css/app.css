@@ -424,3 +424,28 @@ svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-widt
 .piece-toggle:hover { color: var(--mako); }
 .piece-toggle small { display: block; color: var(--dim); font-size: 11px; }
 .piece-toggle.off, .piece-toggle.off svg { color: var(--faint); }
+.part-mode, .part-variant .field, .part-variant select { margin-bottom: 8px; }
+.part-variant select { width: 100%; }
+.part-variant .field input { padding: 8px 10px; }
+.part-history { display: flex; align-items: center; gap: 5px; }
+.part-history button {
+  display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 3px 8px;
+  border-radius: 8px; font-size: 12px; color: var(--mako); background: var(--well-2);
+}
+.part-history button:last-child { margin-left: auto; }
+.part-history button:disabled, .piece-bar button:disabled { color: var(--faint); opacity: .7; text-decoration: none; }
+.part-history button:hover:enabled, .part-history [aria-pressed=true] {
+  background: rgba(var(--stream), .21); color: var(--ink);
+}
+.part-history svg.i { width: 15px; height: 15px; }
+.part-history button:nth-child(2) svg { transform: scaleX(-1); }
+.part-row.changed { box-shadow: inset 2px 0 var(--mako); background: rgba(var(--stream), .06); }
+.classic .part-history button { border-radius: 3px; }
+@media (max-height: 680px) {
+  #sheet > footer:has(.part-mode) { padding-block: 6px 8px; }
+  .part-mode button { padding-block: 5px; }
+  .part-variant .field { display: flex; align-items: center; gap: 8px; }
+  .part-variant .field span { margin: 0; flex: none; }
+  .part-variant .field input { min-width: 0; padding-block: 6px; }
+  #sheet > header:has(.part-history) { padding-block: 8px 6px; }
+}

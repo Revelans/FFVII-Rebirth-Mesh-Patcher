@@ -2,6 +2,9 @@ import * as THREE from '../vendor/three/three.module.min.js';
 import { block } from './api.js';
 import { movements } from './movements.js';
 
+const facePrefix = 'face_';
+export const faceKey = id => facePrefix + id;
+
 const transform = values => {
   const position = new THREE.Vector3(), quaternion = new THREE.Quaternion();
   new THREE.Matrix4().fromArray(values).decompose(position, quaternion, new THREE.Vector3());
@@ -32,7 +35,7 @@ export class Rig {
         surprise: 'Surprised', angry: 'Angry', glad: 'Joyful', tired: 'Tired', disgust: 'Disgusted' };
       this.expressions.push({ id: 'neutral', name: 'Neutral' });
       for (const key of model.info.expressions) {
-        const id = key.slice('face_'.length);
+        const id = key.slice(facePrefix.length);
         this.expressions.push({ id, name: labels[id] });
       }
     }
@@ -54,7 +57,7 @@ export class Rig {
     const { tracks, frames, rate } = info;
     const data = info.view('samples', Float32Array);
     const clip = { frames, seconds: (frames - 1) / rate, channels: [] };
-    const facial = key.startsWith('face_');
+    const facial = key.startsWith(facePrefix);
     tracks.forEach((name, index) => {
       const bone = this.named[name];
       // The actor's root carries travel and the engine's coordinate frame.
@@ -134,7 +137,7 @@ export class Rig {
     }
     // Expression clips include a default spine and head. Only the face
     // channels survived loading, so the current motion keeps its posture.
-    const expression = this.clips.get('face_' + this.expression);
+    const expression = this.clips.get(faceKey(this.expression));
     if (expression) for (const { bone, rotations, positions } of expression.channels) {
       bone.quaternion.fromArray(rotations);
       bone.position.fromArray(positions);

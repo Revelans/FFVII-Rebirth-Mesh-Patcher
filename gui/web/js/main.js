@@ -34,7 +34,9 @@ class App {
       try {
         const { Stage } = await import('./stage.js');
         this.stage = new Stage($('stage'));
-        new ResizeObserver(() => this.layout()).observe($('motion'));
+        const resize = new ResizeObserver(() => this.layout());
+        resize.observe($('motion'));
+        resize.observe($('motion-list'));
       } catch {
         this.toast('3D preview unavailable. Mod tools are still available.');
       }
@@ -256,7 +258,10 @@ class App {
       if (job.made.length && job.state === 'done') {
         this.sheet.close();
         this.panel.reset();
-        this.select(job.made[0]);
+        const pid = job.kind === 'outfit' && job.results[0]?.entry;
+        const made = pid && job.made.find((id) => this.mods.get(id)?.models.some((m) => m.pid === pid));
+        if (made) this.select(made, this.mods.get(made).models.findIndex((m) => m.pid === pid));
+        else this.select(job.made[0]);
         if (job.kind !== 'open') setTimeout(() => this.stage.flash(), 1500);
       } else if (this.panel.filter !== 'all') {
         this.panel.fill();
@@ -310,7 +315,9 @@ class App {
   layout() {
     if (this.state?.classic) return;
     const w = innerWidth, height = innerHeight;
-    const panel = $('panel').getBoundingClientRect(), left = panel.right;
+    const panel = getComputedStyle($('panel')).visibility === 'hidden'
+      ? null : $('panel').getBoundingClientRect();
+    const left = panel?.right ?? $('motion').offsetLeft;
     const open = !$('sheet').hidden;
     // offsetLeft: the sheet is still sliding into place.
     const side = $('sheet'), right = open ? w - side.offsetLeft : 78;

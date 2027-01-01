@@ -60,6 +60,10 @@ export class JobCard {
       this.finish(title, good.length ? note : '', job, bad.length > 0);
       return;
     }
+    if (job.kind === 'outfit') {
+      this.finish('Outfit variant added', 'The new copy includes the original outfits. Replace the old plugin with this copy in End\\Mods.', job, false, 'mods');
+      return;
+    }
     const mods = job.made.map((id) => this.app.mods.get(id)).filter(Boolean);
     const plugin = mods.some((m) => m.format === 'dresscode');
     const mixed = plugin && mods.some((m) => m.format === 'pak');

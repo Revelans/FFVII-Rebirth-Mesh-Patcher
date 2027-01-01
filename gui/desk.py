@@ -500,10 +500,11 @@ class Desk:
         cuts = {pid: {int(i): dict(stamp=s["stamp"], hidden=list(map(int, s["hidden"])))
                       for i, s in sections.items()}
                 for pid, sections in (args.get("cuts") or {}).items()}
+        variant = args.get("variant")
         return self.started(self.jobs.start(
-            "parts", "Saving edited copy",
+            "outfit" if variant else "parts", "Adding outfit variant" if variant else "Saving edited copy",
             lambda job: workshop.without(e, off, job, self.options, self.library,
-                                         cuts, args.get("masks"))))
+                                         cuts, args.get("masks"), variant)))
 
     # -- pak to Dresscode, in two steps with a form between them --------------
 

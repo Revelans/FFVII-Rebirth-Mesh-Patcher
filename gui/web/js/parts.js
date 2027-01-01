@@ -1,6 +1,7 @@
 import { get } from './api.js';
 import { h, icon, path, plural, swap } from './dom.js';
 import { target, verb } from './batch.js';
+import { ask } from './sheet.js';
 
 const item = (label, value) => h('div', { class: 'row' }, h('div', {}, h('b', {}, label), h('p', {}, value)));
 
@@ -41,8 +42,20 @@ export async function inspectMod(app, mod) {
 }
 
 export async function parts(app, mod) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const undo = h('button', { disabled: true, title: 'Undo (Ctrl+Z)' }, icon('undo'), 'Undo');
+  const redo = h('button', { disabled: true, title: 'Redo (Ctrl+Y)' }, icon('undo'), 'Redo');
+  const review = h('button', { disabled: true, 'aria-pressed': 'false' }, 'Edited (0)');
+  const tools = h('span', { class: 'part-history' }, undo, redo, review);
   const go = h('button', { class: 'main', disabled: true }, icon('layers'), 'Save edited copy');
-  const note = h('p');
+  const note = h('p', { role: 'status' });
+  const mode = h('div', { class: 'either part-mode', hidden: true });
+  const source = h('select', { 'aria-label': 'Edited outfit' });
+  const name = h('input', { maxLength: 72, placeholder: 'Name in the Dresscode menu' });
+  const variantForm = h('div', { class: 'part-variant', hidden: true },
+    source, h('label', { class: 'field' }, h('span', {}, 'Variant name'), name));
+  let adding = false, existing = [];
   const list = h('div', { class: 'setup' }, 'Loading parts…');
   let models = [];
   const live = (m) => app.stage.model?.id === mod.id && app.stage.model.pid === m.pid
@@ -54,16 +67,17 @@ export async function parts(app, mod) {
   };
   app.sheet.open({
     title: 'Edit parts', about: mod.id,
-    text: 'Click a part to hide or show it. Open Adjust to explore smaller pieces.',
-    body: [list], foot: [go, note],
-    closed: () => { app.sheet.preview = null; app.stage.point(-1); paint(true); },
+    text: tools,
+    body: [list], foot: [mode, variantForm, go, note],
+    closed: () => { controller.abort(); app.sheet.preview = null; app.stage.point(-1); paint(true); },
   });
   app.sheet.preview = () => paint(false);
   try {
-    const data = await get('parts', { id: mod.id });
-    if (!list.isConnected) return;
+    const data = await get('parts', { id: mod.id }, signal);
+    if (signal.aborted) return;
     models = data.meshes;
-  } catch (e) { swap(list, e.message); return; }
+    existing = data.outfitNames;
+  } catch (e) { if (!signal.aborted) swap(list, e.message); return; }
   const links = new Map();
   for (const m of models) for (const p of m.parts) {
     p.base = p.opacity;
@@ -76,43 +90,188 @@ export async function parts(app, mod) {
   const fades = (p) => [...p.fades.keys()].filter((g) => !p.cut?.includes(g));
   const native = (p) => p.mask && !p.off && (p.opacity !== p.base || fades(p).some((g) => g.separate));
   const changes = () => models.filter((m) => !m.issue && m.parts.some((p) => geometry(p) || native(p)));
+  const selected = () => changes().filter((m) => !adding || m.pid === source.value);
+  const label = (m) => mod.models.find((x) => x.pid === m.pid)?.label || m.outfit || m.name;
+  const rows = models.filter((m) => !m.issue).flatMap((m) => m.parts);
+  const modified = (p) => p.off !== p.disabled || p.opacity !== p.base || p.hidden.size || p.fades.size;
+  let reviewing = false, saving = false;
+  const back = [], forward = [];
+  // Hidden sets and fade maps are replaced on write. History can share
+  // them without copying the triangles or the piece list on each input.
+  const snapshot = () => rows.map(({ off, opacity, hidden, cut, fades }) =>
+    ({ off, opacity, hidden, cut, fades }));
+  let current, dragging;
+  const edit = (range) => {
+    // A bulk action on an already visible or unchanged model is a no-op.
+    if (!range && rows.every((p, i) => {
+      const old = current[i];
+      return p.off === old.off && p.opacity === old.opacity &&
+        p.hidden.size === old.hidden.size && [...p.hidden].every((k) => old.hidden.has(k)) &&
+        p.fades.size === old.fades.size && [...p.fades].every(([k, v]) => old.fades.get(k) === v);
+    })) return;
+    if (!range || dragging !== range) {
+      back.push(current);
+      if (back.length > 50) back.shift();
+    }
+    dragging = range;
+    forward.length = 0;
+    current = snapshot();
+    update();
+  };
+  const travel = (from, to) => {
+    if (!from.length || saving) return;
+    dragging = null;
+    to.push(current);
+    current = from.pop();
+    app.stage.point(-1);
+    rows.forEach((p, i) => {
+      const state = current[i];
+      if (Object.keys(state).some((key) => p[key] !== state[key])) {
+        Object.assign(p, state);
+        p.repaint();
+      }
+    });
+    update();
+  };
+  undo.onclick = () => travel(back, forward);
+  redo.onclick = () => travel(forward, back);
+  app.sheet.body.addEventListener('change', () => {
+    dragging = null;
+    if (reviewing) update();
+  });
+  window.addEventListener('keydown', (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || document.querySelector('dialog[open]')) return;
+    if (e.target !== document.body && !app.sheet.el.contains(e.target)) return;
+    if (e.target.matches('textarea, input:not([type=range])')) return;
+    const key = e.key.toLowerCase();
+    if (key !== 'z' && key !== 'y') return;
+    e.preventDefault();
+    (key === 'y' || e.shiftKey ? redo : undo).click();
+  }, { signal });
+  const filter = () => {
+    review.setAttribute('aria-pressed', String(reviewing));
+    for (const m of models) {
+      if (reviewing && m.wasOpen == null) m.wasOpen = m.section.open;
+      m.section.hidden = reviewing && (m.issue || !m.parts.some(modified));
+      m.section.open = reviewing ? !m.section.hidden : m.wasOpen;
+      if (!reviewing) m.wasOpen = null;
+      for (const p of m.parts) p.row.hidden = reviewing && !modified(p);
+    }
+  };
+  review.onclick = () => {
+    reviewing = !reviewing;
+    filter();
+    app.sheet.body.scrollTop = 0;
+    update();
+  };
   const update = () => {
-    const changed = changes();
+    if (signal.aborted) return;
+    const count = rows.filter(modified).length;
+    undo.disabled = !back.length || saving;
+    redo.disabled = !forward.length || saving;
+    if (reviewing && !dragging) {
+      if (!count) reviewing = false;
+      filter();
+    }
+    review.disabled = (!count && !reviewing) || saving;
+    review.textContent = reviewing ? 'All parts' : `Edited (${count})`;
+    for (const p of rows) p.row.classList.toggle('changed', !!modified(p));
+    const all = changes();
+    const options = all.filter((m) => m.outfit != null);
+    if (adding && source.dataset.ids !== options.map((m) => m.pid).join()) {
+      const current = source.value;
+      source.dataset.ids = options.map((m) => m.pid).join();
+      swap(source, options.map((m) => h('option', { value: m.pid }, label(m))));
+      if (options.some((m) => m.pid === current)) source.value = current;
+      else if (options.some(live)) source.value = options.find(live).pid;
+    }
+    source.hidden = options.length < 2;
+    const changed = selected();
     const empty = changed.some((m) => m.parts.every((p) => p.off));
-    go.disabled = empty || !changed.length;
+    go.disabled = saving || empty || !changed.length;
     note.textContent = empty ? 'Keep at least one part visible on each model.'
+      : !changed.length ? 'Click a part to hide it. Choose Adjust for opacity and smaller pieces.'
       : `${plural(changed.length, 'model')} changed · ${mod.origin ? 'Saves beside the source' : 'Saves in your output folder'}`;
     note.title = mod.origin ? mod.origin_path : app.state.out_dir;
-    if (changed.some((m) => m.parts.some((p) => !p.off && p.cut)) && !empty) {
-      note.textContent += ' · Only the original keeps removed pieces.';
+    if (adding && !empty) {
+      const duplicate = existing.some((n) => n.trim().toLowerCase() === name.value.trim().toLowerCase());
+      go.disabled ||= !name.value.trim() || duplicate;
+      note.textContent = !changed.length ? 'Edit a listed Dresscode outfit to create a variant.'
+        : !name.value.trim() ? 'Name the new outfit to add it alongside the original.'
+        : duplicate ? 'Choose a name that isn’t already in the menu.'
+        : all.length > 1 ? `Only edits to ${label(changed[0])} will be saved.`
+        : 'The new copy keeps all existing outfits.';
     }
-    if (changed.some((m) => m.parts.some(native))) {
+    if (!adding && changed.some((m) => m.parts.some((p) => !p.off && p.cut)) && !empty) {
+      note.textContent += ' · Keep the original to restore removed pieces.';
+    }
+    if (!adding && changed.some((m) => m.parts.some(native))) {
       note.textContent += ' · Includes game opacity. Disable matching transparency add-ons.';
     }
     if (models.some((m) => m.parts.some((p) => !p.off && ((!p.mask && p.opacity < 100)
         || fades(p).some((g) => !g.separate))))) {
-      note.textContent += ' · Preview-only fades won’t be saved.';
+      if (!all.length) note.textContent = 'These fades are preview only. Hide a piece or use a slider marked “Saves in game” to save changes.';
+      else note.textContent += ' · Preview-only fades won’t be saved.';
     }
     paint(false);
   };
+  if (models.some((m) => !m.issue && m.outfit != null)) {
+    mode.hidden = false;
+    const choose = (variant) => {
+      adding = variant;
+      variantForm.hidden = !variant;
+      [...mode.children].forEach((b, j) => {
+        b.classList.toggle('on', !!j === variant);
+        b.setAttribute('aria-pressed', String(!!j === variant));
+      });
+      swap(go, icon('layers'), variant ? 'Save outfit variant' : 'Save edited copy');
+      update();
+      if (variant) name.focus();
+    };
+    swap(mode, h('button', { class: 'on', 'aria-pressed': 'true', onclick: () => choose(false) }, 'Edit copy'),
+      h('button', { 'aria-pressed': 'false', onclick: () => choose(true) }, 'Add outfit variant'));
+    name.oninput = update;
+    source.onchange = () => {
+      const index = mod.models.findIndex((x) => x.pid === source.value);
+      if (!app.stage.none && index >= 0) app.select(mod.id, index);
+      update();
+    };
+    name.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) go.click(); };
+  }
   const sections = models.map((m) => {
     const index = mod.models.findIndex((x) => x.pid === m.pid);
-    const rows = m.parts.map((p, i) => partRow(app, mod, m, p, i, live, update));
+    const rows = m.parts.map((p, i) => {
+      p.row = partRow(app, mod, m, p, i, live, edit, signal);
+      return p.row;
+    });
     const action = (label, onclick) => h('button', { class: 'link', onclick }, label);
-    return h('details', { open: m.pid === mod.models[app.which]?.pid || models.length === 1 },
-      h('summary', {}, m.name || m.path, ` · ${m.parts.length}`),
+    m.section = h('details', { open: m.pid === mod.models[app.which]?.pid || models.length === 1 },
+      h('summary', {}, (m.outfit != null && label(m)) || m.name || m.path, ` · ${m.parts.length}`),
       m.issue || h('div', { class: 'bulk' },
         index >= 0 && !app.stage.none && action('Preview', () => app.select(mod.id, index)),
-        action('Show all', () => { m.parts.forEach((p) => p.restore(false)); update(); }),
-        action('Reset', () => { m.parts.forEach((p) => p.restore(p.disabled)); update(); })),
+        action('Show all', () => { m.parts.forEach((p) => p.reveal()); edit(); }),
+        action('Reset', () => { m.parts.forEach((p) => p.restore(p.disabled)); edit(); })),
       h('div', { class: 'parts' }, rows));
+    return m.section;
   });
   swap(list, sections.length ? sections : 'No editable meshes found.');
+  current = snapshot();
   update();
+  const lock = (value) => {
+    saving = value;
+    list.inert = mode.inert = variantForm.inert = value;
+    update();
+  };
   go.onclick = async () => {
-    go.disabled = true;
+    if (adding && changes().length > 1 && !await ask({
+      title: 'Save just this outfit?',
+      text: `The variant will use edits to ${label(selected()[0])}. Unsaved edits to other outfits will be discarded.`,
+      yes: 'Save this outfit', no: 'Keep editing',
+    })) return;
+    if (signal.aborted || saving) return;
+    lock(true);
     const off = {}, cuts = {}, masks = {};
-    for (const m of changes()) {
+    for (const m of selected()) {
       if (m.parts.some(geometry)) off[m.pid] = m.parts.flatMap((p, i) => p.off ? [i] : []);
       m.parts.forEach((p, i) => {
         if (native(p)) {
@@ -126,12 +285,13 @@ export async function parts(app, mod) {
         }
       });
     }
-    if (!await app.act('without', { id: mod.id, off, cuts, masks })) update();
+    const variant = adding ? { pid: source.value, name: name.value.trim() } : null;
+    if (!await app.act('without', { id: mod.id, off, cuts, masks, variant })) lock(false);
   };
-  app.sheet.body.addEventListener('jobend', update);
+  app.sheet.body.addEventListener('jobend', () => lock(false));
 }
 
-function partRow(app, mod, model, p, i, live, update) {
+function partRow(app, mod, model, p, i, live, edit, signal) {
   const stage = app.stage;
   const hover = (piece) => ({
     onpointerenter: () => { if (live(model)) stage.point(i, piece); },
@@ -169,17 +329,17 @@ function partRow(app, mod, model, p, i, live, update) {
     slider.value = p.off ? 0 : p.opacity;
     amount.value = slider.value + '%';
   }
-  function change() {
+  function change(range) {
     stage.point(-1);
     show();
-    update();
+    edit(range);
   }
-  function select(hidden, redraw = true) {
+  function select(hidden, range) {
     p.off = hidden.size === p.split.groups.length;
     p.hidden = p.off ? new Set() : hidden;
     p.cut = p.hidden.size ? [...p.hidden].map((k) => p.split.groups[k]) : null;
-    change();
-    if (redraw) draw();
+    change(range);
+    if (!range) draw();
   }
   function draw() {
     if (!p.split || p.split.groups.length < 2) return;
@@ -189,11 +349,11 @@ function partRow(app, mod, model, p, i, live, update) {
     const rows = groups.slice(start, end).map((group, n) => {
       const k = start + n, label = 'Piece ' + (k + 1);
       const isOff = () => p.off || p.hidden.has(k);
-      const toggle = (redraw = true) => {
+      const toggle = (range) => {
         const hidden = p.off ? new Set(groups.keys()) : new Set(p.hidden);
         if (isOff()) hidden.delete(k);
         else hidden.add(k);
-        select(hidden, redraw);
+        select(hidden, range);
       };
       const eye = h('button', { class: 'piece-toggle', ...hover(group), onclick: () => toggle() });
       const percent = h('output');
@@ -211,17 +371,18 @@ function partRow(app, mod, model, p, i, live, update) {
       }
       fade.oninput = () => {
         const value = fade.valueAsNumber;
+        p.fades = new Map(p.fades);
         if (value === 100) p.fades.delete(group);
         else if (value) p.fades.set(group, value);
         // Keep the same input under the pointer when crossing zero.
-        if (isOff() !== (value === 0)) toggle(false);
-        else change();
+        if (isOff() !== (value === 0)) toggle(fade);
+        else change(fade);
         sync();
       };
       sync();
       return h('div', { class: 'piece-row' },
         eye, (canPreview || group.separate) && h('label', { class: 'part-opacity' }, fade, percent),
-        h('button', { class: 'link', title: 'Show only this piece of ' + p.slot,
+        h('button', { class: 'link', title: 'Hide all other pieces of ' + p.slot + '. Undo restores your selection.',
           onclick: () => select(new Set([...groups.keys()].filter((j) => j !== k))) }, 'Solo'));
     });
     swap(pieces, h('div', { class: 'piece-bar' },
@@ -239,6 +400,11 @@ function partRow(app, mod, model, p, i, live, update) {
     if (focused >= 0) pieces.querySelectorAll('button, select')[focused]?.focus({ preventScroll: true });
   }
   p.refresh = show;
+  p.repaint = () => { show(); draw(); };
+  p.reveal = () => {
+    Object.assign(p, { off: false, hidden: new Set(), cut: null });
+    p.repaint();
+  };
   const setOpacity = (value) => {
     for (const q of p.linked || [p]) {
       q.opacity = value;
@@ -256,7 +422,7 @@ function partRow(app, mod, model, p, i, live, update) {
     const wasOff = p.off;
     p.off = slider.valueAsNumber === 0;
     if (!p.off) setOpacity(slider.valueAsNumber);
-    change();
+    change(slider);
     if (wasOff !== p.off) draw();
   };
   find.onclick = async () => {
@@ -264,13 +430,14 @@ function partRow(app, mod, model, p, i, live, update) {
     swap(pieces, 'Looking for separate pieces…');
     try {
       const grid = p.grid && !shared ? { w: p.grid[0], h: p.grid[1] } : {};
-      p.split = await get('pieces', { id: mod.id, pid: model.pid, section: i, ...grid });
-      if (!panel.isConnected) return;
+      p.split = await get('pieces', { id: mod.id, pid: model.pid, section: i, ...grid }, signal);
+      if (signal.aborted) return;
       find.hidden = true;
       if (p.split.groups.length < 2) swap(pieces, 'This part has no separate pieces.');
       else { show(); draw(); }
-      panel.scrollIntoView({ block: 'nearest' });
+      if (!panel.hidden) panel.scrollIntoView({ block: 'nearest' });
     } catch (e) {
+      if (signal.aborted) return;
       find.disabled = false;
       swap(pieces, e.message);
     }

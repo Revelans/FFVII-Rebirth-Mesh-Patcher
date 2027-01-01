@@ -105,6 +105,9 @@ and **Ground shadow**.
 
 **Edit parts → Adjust** lets you explore a part before saving a copy.
 
+- Choose **Edited** to review just the parts you changed. Use **Undo**
+  (Ctrl+Z) or **Redo** (Ctrl+Y) to step through edits before saving.
+  **Show all** restores visibility and keeps your opacity settings.
 - **Opacity** fades the whole part in 3D. Each piece has its own slider
   relative to the whole part. Two 50% settings give 25% opacity.
   **Saves in game** means the editor can write that fade into the copy.
@@ -122,6 +125,12 @@ and **Ground shadow**.
   Joined surfaces stay together. Classic mode also supports piece editing.
 - **Save edited copy** keeps whole parts reversible. For individual pieces,
   it collapses their triangles in the copy. Keep the original to get them back.
+- For a Dresscode costume, choose **Add outfit variant**, enter a unique
+  name and click **Save outfit variant**. The copy keeps the existing menu
+  and adds the edited outfit using its original preview image. Install
+  this copy in place of the previous plugin. To add another choice, edit
+  the latest copy. This works for outfits that point directly to a mesh
+  in a single costume list. Weapon and toggle entries stay unchanged.
 
 **Pose studio** appears on compatible Cloud, Barret, Tifa, Aerith, Red XIII
 and Yuffie costumes. The choices depend on the model and your installed game.

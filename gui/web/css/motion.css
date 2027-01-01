@@ -49,6 +49,15 @@
   --space: calc(100vw - var(--panel) - var(--sheet) - 2 * var(--gap) - 16px);
 }
 .with-sheet .motion-picker small { display: none; }
+/* Give a narrow preview the library's space. When Pose studio opens,
+   reserve only the width of its picker alongside the model. */
+@media (max-width: 1200px) {
+  body:not(.flat,.classic):has(#sheet:not([hidden]) .part-history) #panel { visibility: hidden; }
+  body:has(#sheet:not([hidden]) .part-history) :is(#motion,#views) { --panel: 0px; }
+  body:has(#sheet:not([hidden]) .part-history):has(#motion:not([hidden]) #motion-list:not([hidden])) :is(#motion,#views) {
+    --panel: 334px;
+  }
+}
 .with-sheet .motion-bar { min-height: 46px; }
 @media (min-width: 1390px) {
   .with-sheet #motion { display: flex; gap: 5px; width: min(540px, var(--space)); }

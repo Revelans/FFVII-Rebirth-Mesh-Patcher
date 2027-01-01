@@ -9,7 +9,7 @@ import iostore
 import patch
 from meshedit import meshparts
 
-from gui import opacity, preview
+from gui import opacity, outfit, preview
 from gui.server import Problem
 
 
@@ -58,7 +58,13 @@ def inspect(entry):
 
 def parts(entry):
     """List even the models without previews. Keep offsets on the server."""
+    choices, names = {}, []
     with preview.lock_for(entry.utoc):
+        if entry.plugin:
+            try:
+                choices, names = outfit.choices(entry.utoc)
+            except Exception:
+                pass  # An unfamiliar menu can still have editable meshes.
         toc = iostore.Toc(entry.utoc)
         try:
             index = opacity.Index(toc)
@@ -88,5 +94,6 @@ def parts(entry):
         if not issue and packages[m["pid"]] > 1:
             issue = "This package stores several models that cannot be edited separately."
         result.append(dict(pid=m["pid"], name=m["export"], path=m["package"] or m["path"],
-                           parts=rows, issue=issue, split=bool(m.get("buffers"))))
-    return dict(meshes=result)
+                           outfit=choices.get(m["pid"]), parts=rows, issue=issue,
+                           split=bool(m.get("buffers"))))
+    return dict(meshes=result, outfitNames=names)

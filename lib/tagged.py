@@ -76,8 +76,14 @@ def read_properties(r, limit):
     Values are decoded for the types the loader's data assets actually use;
     anything else comes back as raw bytes, still correctly delimited.
     """
-    out = {}
+    return {tag: _read_value(r, typ, meta, end)
+            for _, tag, typ, meta, end in fields(r, limit)}
+
+
+def fields(r, limit):
+    """Yield each tag with the cursor on its value and the end offset."""
     while r.o < limit - 8:
+        start = r.o
         tag = r.name()
         if tag == "None":
             break
@@ -100,9 +106,8 @@ def read_properties(r, limit):
         r.u8()                                      # HasPropertyGuid
 
         end = r.o + size
-        out[tag] = _read_value(r, typ, meta, end)
+        yield start, tag, typ, meta, end
         r.o = end
-    return out
 
 
 def _read_value(r, typ, meta, end):

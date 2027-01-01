@@ -28,6 +28,7 @@ from meshedit import meshparts
 
 from gui import library
 from gui import opacity
+from gui import outfit
 from gui import pictures
 from gui import preview
 from gui import settings
@@ -654,7 +655,7 @@ def _picture(folder, name, data):
 # Parts
 # ---------------------------------------------------------------------------
 
-def without(entry, off, job, options, lib, cuts=None, masks=None):
+def without(entry, off, job, options, lib, cuts=None, masks=None, variant=None):
     """
     A copy of the mod with parts of its models switched off. `off` is
     {package ID: [part numbers]}, counted in the order the model stores them.
@@ -663,9 +664,14 @@ def without(entry, off, job, options, lib, cuts=None, masks=None):
     if not cuts.keys() <= off.keys():
         raise Problem("The models changed. Reopen the editor.")
     uplugin = analyse.find_uplugin(entry.utoc)
+    if variant and (not uplugin or set(off) - {variant["pid"]}):
+        raise Problem("Choose one Dresscode outfit for the new variant.")
     name = convert.folder_name(entry.title) or entry.key
     job.harmless = True
-    made = os.path.join(job.temp(), name + (" (edited)" if masks else " (parts left out)"))
+    suffix = " (edited)" if masks else " (parts left out)"
+    if variant:
+        suffix = " (with outfit variant)"
+    made = os.path.join(job.temp(), name + suffix)
     job.step("Copying the mod")
     with preview.lock_for(entry.utoc):
         if uplugin:
@@ -716,11 +722,19 @@ def without(entry, off, job, options, lib, cuts=None, masks=None):
             raise Problem("Nothing to change: the mod is like that already.")
         folder, base = os.path.split(os.path.splitext(utoc)[0])
         staged = job.temp()
-        repack.write(toc, new, staged, base, folder, copy_pak=False)
+        if variant:
+            new_pid = outfit.write(toc, new, variant, folder, base, staged, job)
+        else:
+            repack.write(toc, new, staged, base, folder, copy_pak=False)
     finally:
         toc.close()
-    for ext in (".utoc", ".ucas"):
+    for ext in TRIPLE if variant else (".utoc", ".ucas"):
         shutil.move(os.path.join(staged, base + ext),
                     os.path.join(folder, base + ext))
     make_playable(made, job)
+    if variant:
+        choices, labels = outfit.choices(utoc)
+        if not labels or choices.get(new_pid) != variant["name"].strip():
+            raise Problem("The finished plugin did not contain the new outfit.")
+        job.result(choices[new_pid], entry=new_pid)
     deliver(made, home_for(entry, options), job, lib, entry.title)

@@ -1,6 +1,6 @@
 import * as THREE from '../vendor/three/three.module.min.js';
 import { h, icon, swap } from './dom.js';
-import { Rig } from './motion.js';
+import { faceKey, Rig } from './motion.js';
 import { movements } from './movements.js';
 import { MotionMenu } from './motion-menu.js';
 import { load } from './loader.js';
@@ -107,7 +107,7 @@ export class MotionControls {
     this.face.classList.add('loading');
     this.status.hidden = true;
     try {
-      if (id !== 'neutral') await rig.load('face_' + id, signal);
+      if (id !== 'neutral') await rig.load(faceKey(id), signal);
       if (signal.aborted) return;
       rig.start();
       rig.expression = id;

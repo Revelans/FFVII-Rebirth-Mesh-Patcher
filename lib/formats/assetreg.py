@@ -64,7 +64,7 @@ def _fstring(text):
     return struct.pack("<i", len(raw)) + raw
 
 
-def build(assets):
+def build(assets, existing=None):
     """
     The registry as bytes. `assets` is one dict per asset, in order:
 
@@ -78,15 +78,38 @@ def build(assets):
                        0x40000 on Blueprint assets
     """
     names, index = [], {}
+    old_assets = old_names = b""
+    count = 0
+    if existing is not None:
+        # Preserve the original rows, tags and name indices verbatim.
+        version, table_at, count = struct.unpack_from("<Iqi", existing, 16)
+        end = table_at - len(TAIL)
+        if (existing[:16] != VERSION_GUID or version != VERSION
+                or not 32 <= end < len(existing) or existing[end:table_at] != TAIL):
+            raise ValueError("This plugin uses an unsupported asset registry.")
+        old_assets = existing[32:end]
+        old_names = existing[table_at + 4:]
+        n, = struct.unpack_from("<i", existing, table_at)
+        at = table_at + 4
+        for i in range(n):
+            size, = struct.unpack_from("<i", existing, at)
+            at += 4
+            length = size if size >= 0 else -2 * size
+            name = existing[at:at+length].decode("utf-8" if size >= 0 else "utf-16-le")
+            index[name.rstrip("\0")] = i
+            at += length + 4
+        if at != len(existing) or len(index) != n:
+            raise ValueError("This registry's name table cannot be extended.")
+    first = len(index)
 
     def fname(text):
         base, number = split_name(text)
         if base not in index:
-            index[base] = len(names)
+            index[base] = first + len(names)
             names.append(base)
         return struct.pack("<II", index[base], number)
 
-    body = struct.pack("<i", len(assets))
+    body = struct.pack("<i", count + len(assets)) + old_assets
     for a in assets:
         body += fname(a["object_path"])
         body += fname(a["package_path"])
@@ -99,7 +122,7 @@ def build(assets):
         body += struct.pack("<iiI", 1, 0, a.get("flags", 0))  # chunk ids [0]
     body += TAIL
 
-    table = struct.pack("<i", len(names))
+    table = struct.pack("<i", first + len(names)) + old_names
     for n in names:
         table += (_fstring(n)
                   + struct.pack("<HH", _strihash(n) & 0xFFFF,
