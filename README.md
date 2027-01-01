@@ -794,8 +794,8 @@ Three things, all inside the mod's own files:
    either the 8-byte standard or the 16-byte high-precision form). **This is
    the one that crashes**: the old sizes desync the loader partway through
    the mesh.
-2. Converts full-precision texture coordinates to half floats, when a mod uses
-   them, because the current shaders read them as half.
+2. Converts full-precision texture coordinates to half floats when converting
+   legacy tangents. A mesh with 4-byte tangents keeps its original UV precision.
 3. Removes `FDuplicatedVerticesBuffer` from every render section, which the
    game's own V1.005 meshes no longer carry. On its own this is **not** a
    defect — the engine reads a per-section flag and handles both forms — so

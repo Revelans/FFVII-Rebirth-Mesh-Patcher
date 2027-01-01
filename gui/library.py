@@ -553,7 +553,8 @@ class Library:
             return
         note = f"{e.id}-{e.stamp}"
         kept = self.kept.get(note, {})
-        way = "old" if self.options["old_game"] else "new"
+        # Ignore older forward scans that flagged full-precision UVs alone.
+        way = "old" if self.options["old_game"] else "new_v2"
         e.facts = kept.get("facts")
         if not e.facts:
             try:

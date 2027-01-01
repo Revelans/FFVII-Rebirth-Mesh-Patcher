@@ -1,15 +1,14 @@
 """
 meshfix.py -- converts a pre-1.005 skeletal mesh to the 1.005 layout.
 
-Three things changed. This header covers the first, which is what makes the game
-crash; the other two are documented beside the code that handles them, further
-down:
+The old tangent layout causes the crash. When converting it we also match
+the game's stock section and UV layouts:
 
     1. render sections no longer carry FDuplicatedVerticesBuffer   (below)
     2. the tangent buffer is 4 bytes per vertex, in a new encoding (CHANGE #2)
-    3. texture coordinates are half floats, never float32          (CHANGE #3)
+    3. texture coordinates are normalized to half floats         (CHANGE #3)
 
-CHANGE #1 -- THE ONE THAT CRASHES
+CHANGE #1 -- RENDER SECTION ARRAYS
 ---------------------------------
 A skeletal mesh is split into RENDER SECTIONS -- runs of triangles sharing one
 material. Each section ends with a small tail. In mods built before the patch that
@@ -107,10 +106,8 @@ CLASS_STRIP_DUPLICATED_VERTICES = 1
 #
 # CHANGE #3 -- texture coordinate precision.
 #
-# Mods may set bUseFullPrecisionUVs, storing each UV as two float32 rather than
-# two half floats. The game's meshes never do, and its vertex shaders declare
-# texcoord inputs as two-byte floats, so full-precision UVs are read as half and
-# every texture lookup lands in the wrong place. Converted here to match.
+# Normalize UVs only when converting an old mesh. Working 1.005 mods can
+# use float32 UVs alongside packed tangents, so precision cannot date a mesh.
 # ---------------------------------------------------------------------------
 
 def _fix_degenerate_tangents(N, T):
@@ -187,10 +184,7 @@ def convert_uvs_full_to_half(buf, n_values):
     Full-precision texture coordinates (float32) -> half floats.
 
     Some mods set bUseFullPrecisionUVs, storing each UV as two float32 (8 bytes
-    per set per vertex). The game's own meshes never do -- and the vertex shader
-    declares its texcoord inputs as two-byte floats -- so full-precision UVs are
-    read as half and every texture lookup lands in the wrong place. That shows
-    up as wrong colours rather than a crash.
+    per set per vertex). The stock layout uses half floats.
     """
     import numpy as np
 
@@ -442,17 +436,14 @@ def detect_dup_verts(data, sections_at, n_sections):
 
 
 def old_format(payload, sections_at, n_sections):
-    """True if this mesh has a trait that BREAKS the 1.005 game: 8/16-byte
-    tangents (the overrun crash) or full-precision UVs (wrong texture reads).
+    """Only 8- or 16-byte tangent frames require conversion for 1.005.
 
-    Duplicated-vertex arrays alone are not one -- the engine honors the
-    per-section strip flag both ways, so real arrays beside 4-byte tangents
-    load and run clean. They are still stripped whenever a mesh is
-    converted, to match the stock cook."""
+    The 4-byte layout works with full-precision UVs and with either
+    duplicated-vertex array layout. Preserve those meshes as authored.
+    """
     _has_dup, end = detect_dup_verts(payload, sections_at, n_sections)
     buf = _walk_vertex_buffers(payload, end)
-    return buf is not None and bool(buf["elem"] in (8, 16)
-                                    or (buf["full_uv"] and buf["uv_elem"] == 8))
+    return buf is not None and buf["elem"] in (8, 16)
 
 
 def _level_spans(payload, first, n_lods):
@@ -505,14 +496,15 @@ def _convert_levels(payload, needs, convert_level):
     report = dict(n_lods=n_lods, n_sections=lod["n_sections"],
                   n_bones=info["n_bones"])
 
+    if not needs(payload, lod["sections_at"], lod["n_sections"]):
+        report.update(changed=False, bytes_removed=0)
+        return payload, report
     if n_lods == 1:
         spans = [(first, len(payload))]
     else:
         # A converted weapon tile carries the game's own weapon mesh, whose
         # levels _level_spans cannot follow. Already in the target layout it
         # needs nothing, so only refuse one that does.
-        if not needs(payload, lod["sections_at"], lod["n_sections"]):
-            return payload, report
         spans = _level_spans(payload, first, n_lods)
         if spans is None:
             raise NotImplementedError(
@@ -623,7 +615,7 @@ def _convert_level(level, report):
 def new_format(payload, sections_at, n_sections):
     """True if this mesh has ANY post-1.005 trait: no dup-verts arrays, or the
     4-byte tangent buffer. unconvert_payload reverses both, so "needs
-    unpatching" must test both -- the reverse of old_format's rule."""
+    unpatching" must test both."""
     has_dup, end = detect_dup_verts(payload, sections_at, n_sections)
     if not has_dup:
         return True

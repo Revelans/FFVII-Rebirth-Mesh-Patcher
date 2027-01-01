@@ -42,21 +42,18 @@ backup. The game and the Oodle library are located automatically; see config.py.
 
 WHAT IT FIXES
 -------------
-V1.005 changed how skeletal meshes are stored, in three ways:
+The patcher converts legacy tangent buffers and normalizes two other fields:
 
-  1. Render sections no longer carry FDuplicatedVerticesBuffer. Mods still write
-     it, so the game's loader desyncs partway through the mesh and reads vertex
-     data as though it were structure -- which is why hovering a broken costume
-     crashes rather than showing nothing.
+  1. Stock render sections no longer carry FDuplicatedVerticesBuffer. The
+     engine accepts either layout according to the section's strip flag.
 
   2. The per-vertex tangent frame is now 4 bytes in a new encoding, replacing
      both the 8-byte standard form and the 16-byte high-precision one. Emitting
      the wrong size desyncs the buffer; emitting the wrong VALUES loads fine but
      lights the model wrongly.
 
-  3. Texture coordinates are half floats. Mods that opted into full-precision
-     (float32) UVs are read as half by the current shaders, which corrupts every
-     texture lookup.
+  3. Stock texture coordinates are half floats. Full-precision UVs also
+     work with 4-byte tangents and do not trigger conversion.
 
 meshfix.py implements all three; this module handles finding mods, rewriting
 containers and keeping backups.
