@@ -37,15 +37,17 @@ More options
 In Edit parts, choose Adjust to find smaller pieces. Drag the slider
 or type a percentage. Use Undo or review your changes with Edited.
 Tick Update installed mod to apply edits directly and keep a backup.
-Sliders marked "Saves in game" carry over to the edited copy. Leave out
-any matching transparency add-on and keep the original for future edits.
+"Saves with outfit" writes the fade into the mod. If the editor creates a
+new material, check the result in game. This feature is experimental.
+"Preview only" fades disappear when you reopen the outfit.
+Leave out matching transparency add-ons and keep the original for edits.
 
-For Dresscode outfits, choose Add outfit variant to keep both looks in
-the same menu. If saving a copy, uninstall the old plugin before
-installing the new copy.
-
-In Manage variants, choose Add variant beside an outfit to keep
-the original and add another look. Name it and edit parts if you like.
+For installed Dresscode outfits, use Edit parts and choose Overwrite
+variant to save your changes and keep a backup. Check the outfit name
+before confirming. Add variant keeps both looks in the same set.
+Pieces that share part of a texture can fade together in game.
+If you save a separate copy, uninstall the old plugin before
+installing the new one.
 You can also rename outfits or mark them for deletion.
 Choose Keep to cancel a deletion before saving. Once saved, there
 is no Undo. At least one outfit must remain.

@@ -162,7 +162,10 @@ export class Model {
         maps[role] = got.get(want(role, pid).key);
       }
       const parts = info.parts.filter((p) => p.material === i);
-      if (spec.coverageSurface && maps.coverage?.coverage) {
+      if (parts.some((p) => p.fades)) {
+        // The stage draws these pieces separately at their saved levels.
+        delete maps.coverage;
+      } else if (spec.coverageSurface && maps.coverage?.coverage) {
         for (const part of parts) part.opacity = maps.coverage.coverage;
         delete maps.coverage;
       }

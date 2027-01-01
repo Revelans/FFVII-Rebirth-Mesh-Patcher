@@ -1,11 +1,11 @@
-﻿"""Native coverage masks. Only edit constant grayscale BC1 textures owned
-by the mod and used exclusively as Coverage on known coverage materials."""
+﻿"""Edit native coverage masks or create private ones for compatible outfits."""
 from collections import defaultdict
 import struct
 
 import numpy as np
 
 import cityhash
+import pkgedit
 import tagged
 import zen
 from meshedit import meshparts, skm
@@ -76,6 +76,46 @@ def _coverage(data):
         return masks[0]
 
 
+# Keep the exact slider values in otherwise unused texture name entries.
+# A piece's first triangle survives hiding other pieces, unlike its UI number.
+_TAG = "MPFadeV1_"
+
+
+def settings(data):
+    values = {}
+    for name in zen.ZenPackage(data).names:
+        if name.startswith(_TAG):
+            try:
+                first, value = map(int, name[len(_TAG):].split("_"))
+            except ValueError:
+                return None
+            if not 1 <= value <= 100 or first in values or len(values) > 2048:
+                return None
+            values[first] = value
+    if -1 in values:
+        return values.pop(-1), values
+
+
+def remember(data, percent, area):
+    names = zen.ZenPackage(data).names
+    keep = [n for n in names if not n.startswith(_TAG)]
+    if names[:len(keep)] != keep:
+        raise Problem("The saved opacity settings have changed.")
+    if area:
+        keep.append(f"{_TAG}-1_{percent}")
+        for first, (value, _) in area.items():
+            keep.append(f"{_TAG}{first}_{value}")
+    return pkgedit.rewrite(data, names=keep, allow_shrink=True) if keep != names else data
+
+
+def restore(data, mesh, section, values):
+    found = meshparts.pieces(data, mesh, section)
+    for group in found["groups"]:
+        group["separate"] = True
+        group["opacity"] = values.get(group["runs"][0], 100)
+    return found
+
+
 class Index:
     """Collect references during the editor's existing package scan."""
     def __init__(self, toc):
@@ -87,6 +127,9 @@ class Index:
                      if cid[11] in (preview.BULK, preview.OPTIONAL)}
         self.materials = {}
         self.masks = {}
+        self.saved = {}
+        self.candidates = {}
+        self.create = {}
 
     def record(self, i, pkg):
         for obj in pkg.imports:
@@ -108,6 +151,7 @@ class Index:
         tex = preview.read_texture(data)
         if not tex or tex["format"] != "PF_DXT1" or not tex["mips"]:
             return None
+        saved = settings(data)
         chunks, spans, first = {i: data}, [], None
         for w, h, flags, size, offset in tex["mips"]:
             if min(w, h) < 1 or size != ((w+3)//4) * ((h+3)//4) * 8 or offset < 0:
@@ -120,14 +164,16 @@ class Index:
                     chunks[chunk] = toc.read(chunk)
             raw = chunks[chunk][offset:offset+size]
             first = first or raw[:8]
-            if len(raw) != size or raw != first * (size // 8):
+            if len(raw) != size or (not saved and raw != first * (size // 8)):
                 return None
             spans.append((chunk, offset, size, (w+3)//4, (h+3)//4))
-        value = level(first)
+        if saved:
+            self.saved[mask] = saved[1]
+        value = saved[0] if saved else level(first)
         if value:
             return value, spans, chunks
 
-    def identify(self, meshes):
+    def identify(self, meshes, generate=False):
         if self.incomplete:
             return
         for mesh in meshes:
@@ -137,6 +183,15 @@ class Index:
                     continue
                 try:
                     mask = self.material(mat)
+                    if mask is None and generate:
+                        from gui import coverage
+                        if mat not in self.candidates:
+                            self.candidates[mat] = coverage.compatible(self.toc.read(mat))
+                        if self.candidates[mat]:
+                            source = self.toc.package_id(mesh["chunk"])
+                            key = f"new-{source:016x}-{part['material_id']:016x}"
+                            self.create[key] = source, self.toc.package_id(mat)
+                            part.update(mask=key, grid=(coverage.GRID, coverage.GRID))
                     if mask not in self.exports:
                         continue
                     if mask not in self.masks:
@@ -147,7 +202,7 @@ class Index:
                                 self.masks[mask] = (result[0], result[1][0][3:])
                     if self.masks[mask]:
                         value, size = self.masks[mask]
-                        part.update(mask="%016x" % mask, opacity=value, grid=size)
+                        part.update(mask="%016x" % mask, opacity=value, grid=size, saved=self.saved.get(mask))
                 except (ValueError, IndexError, KeyError, TypeError, struct.error,
                         AttributeError, OSError, RuntimeError, OverflowError):
                     continue  # Unsupported material. Whole-part visibility still works.
@@ -163,14 +218,15 @@ class Index:
                 raw = new[chunk]
                 raw[offset:offset+size] = block * (size // 8)
                 if area:
-                    paint_regions(raw, offset, width, height, percent, *area)
+                    paint_regions(raw, offset, width, height, percent, area)
             for chunk in chunks:
                 new[chunk] = bytes(new[chunk])
+            i = self.exports[mask]
+            new[i] = remember(new[i], percent, area)
 
 
 def regions(payload, mesh, section, found):
-    """Conservative UV0 bounds. A piece must have space to itself even
-    after rounding out to the compressed texture's 4x4 blocks."""
+    """UV triangles in section order, before any pieces are removed."""
     if not 1 < len(found["groups"]) <= 2048:
         return None
     after, _ = skm.parse_head(payload, 0, len(payload), skm.NoNames(), verbose=False)
@@ -183,39 +239,42 @@ def regions(payload, mesh, section, found):
     coords = uv[geo["index"][start:start+3*part["triangles"]]]
     if not np.isfinite(coords).all() or coords.min() < 0 or coords.max() > 1:
         return None
-    bounds = []
-    for group in found["groups"]:
-        runs = iter(group["runs"])
-        pts = np.concatenate([coords[3*a:3*b] for a, b in zip(runs, runs)])
-        bounds.append([*pts.min(axis=0), *pts.max(axis=0)])
-    return np.asarray(bounds, dtype=float)
+    return coords.reshape(-1, 3, 2).astype(float)
 
 
-def boxes(bounds, width, height):
-    size = np.array([width, height])
-    return np.maximum(0, np.floor(bounds[:, :2]*size).astype(int) - 1), np.minimum(
-        size, np.ceil(bounds[:, 2:]*size).astype(int) + 1)
-
-
-def separate(rects, k):
-    low, high = rects
-    return bool(np.count_nonzero(np.all((low < high[k]) & (high > low[k]), axis=1)) == 1)
-
-
-def paint_regions(raw, offset, width, height, percent, bounds, values):
+def paint_regions(raw, offset, width, height, percent, area):
+    """Rasterize the actual triangles into BC1 blocks. A one-block gutter
+    limits filtering seams. Paint interiors last, ahead of all gutters."""
     blocks = np.frombuffer(raw, dtype="V8", count=width*height, offset=offset).reshape(height, width)
-    rects = boxes(bounds, width, height)
-    for k, value in values.items():
-        # Coarse mips can merge adjacent islands. Keep the parent level there.
-        if separate(rects, k):
-            x, y = rects[0][k]
-            right, bottom = rects[1][k]
-            blocks[y:bottom, x:right] = block_for(max(1, round(value*percent/100)))
+    interior = np.zeros_like(blocks)
+    for value, triangles in area.values():
+        color = block_for(max(1, round(value*percent/100)))
+        tri = triangles * (width, height)
+        lo = np.floor(tri.min(axis=1)).astype(int)
+        hi = np.floor(tri.max(axis=1)).astype(int)
+        for y in range(max(0, lo[:, 1].min()), min(height, hi[:, 1].max()+1)):
+            # Clip the three edges to this horizontal strip. Endpoints
+            # inside the strip contribute to both extrema.
+            a = tri[(lo[:, 1] <= y) & (hi[:, 1] >= y)]
+            if not len(a):
+                continue
+            b = np.roll(a, -1, axis=1)
+            dy = b[:,:,1] - a[:,:,1]
+            hits = (np.minimum(a[:,:,1], b[:,:,1]) <= y+1) & (np.maximum(a[:,:,1], b[:,:,1]) >= y)
+            t = (np.array([y, y+1]) - a[:,:,1,None]) / np.where(dy == 0, 1, dy)[:,:,None]
+            x = a[:,:,0,None] + t.clip(0, 1) * (b - a)[:,:,0,None]
+            low = np.where(hits[:,:,None], x, np.inf).min(axis=(1,2))
+            high = np.where(hits[:,:,None], x, -np.inf).max(axis=(1,2))
+            for left, right in zip(low.astype(int), high.astype(int)):
+                blocks[max(0,y-1):y+2, max(0,left-1):right+2] = color
+                interior[y, left:right+1] = color
+    painted = interior.view("<u8") != 0
+    blocks[painted] = interior[painted]
 
 
-def plan(index, meshes, requested):
+def plan(index, meshes, requested, generate=False):
     """Re-resolve all references from the staged copy, never client offsets."""
-    index.identify(meshes)
+    index.identify(meshes, generate)
     changes = {}
     for key, edit in requested.items():
         targets = [(m, i) for m in meshes for i, p in enumerate(m["parts"])
@@ -235,10 +294,12 @@ def plan(index, meshes, requested):
             bounds = regions(payload, m, i, found)
             if bounds is None or edit["stamp"] != found["stamp"]:
                 raise Problem("The piece layout changed. Reopen Edit parts.")
-            rects = boxes(bounds, *m["parts"][i]["grid"])
-            if any(not 0 <= k < len(bounds) or not 1 <= v <= 100 or not separate(rects, k)
-                   for k, v in values.items()):
-                raise Problem("These pieces overlap on the mask. Use the part slider instead.")
-            area = bounds, values
+            area = {}
+            for k, value in sorted(values.items()):
+                if not 0 <= k < len(found["groups"]) or not 1 <= value <= 100:
+                    raise Problem("The piece selection changed. Reopen Edit parts.")
+                runs = found["groups"][k]["runs"]
+                triangles = np.concatenate([bounds[a:b] for a, b in zip(runs[::2], runs[1::2])])
+                area[runs[0]] = value, triangles
         changes[key] = percent, area
     return changes

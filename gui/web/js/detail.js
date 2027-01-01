@@ -139,6 +139,10 @@ export class Detail {
       const input = h('input', { value: name, maxLength: 72, placeholder: 'Variant name',
         'aria-label': 'Rename ' + name, onfocus: (e) => e.target.select() });
       const remove = h('button', { class: 'link', 'aria-description': (i + 1) + ' · ' + name }, 'Delete');
+      const edit = index >= 0 && h('button', { class: 'link edit-variant', onclick: () => {
+        app.select(mod.id, index);
+        parts(app, mod, { pid, row: i, direct: direct.checked, overwrite: true, name });
+      } }, 'Edit parts');
       const add = index >= 0 && h('button', { class: 'link add-variant', onclick: () => {
         app.select(mod.id, index);
         parts(app, mod, { pid, row: i, direct: direct.checked });
@@ -147,7 +151,7 @@ export class Detail {
         !app.stage.none && index >= 0 && h('button', { class: 'round', title: 'Preview ' + name,
           'aria-label': 'Preview ' + name, onclick: () => app.select(mod.id, index) }, icon('eye')),
         h('label', { class: 'field' }, h('span', {}, (i + 1) + ' · ' + name), input),
-        h('div', { class: 'variant-actions' }, add, remove));
+        h('div', { class: 'variant-actions' }, edit, add, remove));
       remove.onclick = () => {
         input.disabled = !input.disabled;
         el.classList.toggle('removed', input.disabled);
@@ -155,7 +159,7 @@ export class Detail {
         update();
       };
       input.oninput = () => update();
-      return { name, number: i + 1, input, remove, add, el };
+      return { name, number: i + 1, input, remove, edit, add, el };
     });
     const names = () => rows.map(({ input, name }) => !input ? name : input.disabled ? null
       : input.value === name ? name : input.value.trim());
@@ -166,10 +170,11 @@ export class Detail {
       const count = deleted().length;
       const changed = values.filter((v, i) => v !== null && v !== rows[i].name).length;
       let error = '';
-      rows.forEach(({ name, input, remove, add }, i) => {
+      rows.forEach(({ name, input, remove, edit, add }, i) => {
         if (!input) return;
         if (add) {
-          add.disabled = !!(count || changed || app.busy);
+          edit.disabled = add.disabled = !!(count || changed || app.busy);
+          edit.title = count || changed ? 'Save or revert your changes first' : 'Edit ' + name;
           add.title = count || changed ? 'Save or revert your changes first' : 'Create another look from ' + name;
         }
         remove.disabled = kept.length === 1 && !input.disabled;
@@ -188,7 +193,7 @@ export class Detail {
     direct.onchange = update;
     app.sheet.open({
       title: 'Manage variants', about: mod.id,
-      text: 'Add a variant to keep the original outfit. Edit a name below to rename it.',
+      text: 'Edit parts to update a variant or add a variant to keep both looks.',
       body: [h('h4', {}, mod.title), rows.map((r) => r.el)],
       foot: [!mod.origin && h('label', { class: 'part-destination' }, direct, 'Update installed mod · Keep a backup'), save, note],
     });

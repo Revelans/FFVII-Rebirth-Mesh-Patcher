@@ -692,7 +692,7 @@ def variants(entry, names, direct, job, options, lib):
             deliver(made, home_for(entry, options), job, lib, entry.title)
 
 
-def without(entry, off, job, options, lib, cuts=None, masks=None, variant=None, direct=False):
+def without(entry, off, job, options, lib, cuts=None, masks=None, variant=None, direct=False, focus=None):
     """
     A copy of the mod with parts of its models switched off. `off` is
     {package ID: [part numbers]}, counted in the order the model stores them.
@@ -725,10 +725,13 @@ def without(entry, off, job, options, lib, cuts=None, masks=None, variant=None, 
     new = {}
     try:
         seen = set()
+        generated = {}
         index = opacity.Index(toc) if masks or variant else None
         meshes = meshparts.read_container(toc, index)
         if masks:
-            index.write(opacity.plan(index, meshes, masks), new)
+            planned = opacity.plan(index, meshes, masks, generate=bool(uplugin))
+            generated = {index.create[k]: planned.pop(k) for k in list(planned) if k in index.create}
+            index.write(planned, new)
         elif variant:
             index.identify(meshes)
         for m in meshes:
@@ -759,7 +762,7 @@ def without(entry, off, job, options, lib, cuts=None, masks=None, variant=None, 
                 new[m["chunk"]] = edited
         if seen != set(off):
             raise Problem("The models changed. Reopen the editor.")
-        if not new and not variant:
+        if not new and not variant and not generated:
             raise Problem("Nothing to change: the mod is like that already.")
         folder, base = os.path.split(os.path.splitext(utoc)[0])
         staged = job.temp()
@@ -768,21 +771,28 @@ def without(entry, off, job, options, lib, cuts=None, masks=None, variant=None, 
             # textures, or a later fade would also affect the original.
             coverage = {toc.package_id(index.exports[int(p["mask"], 16)])
                         for m in meshes if toc.package_id(m["chunk"]) == int(variant["pid"], 16)
-                        for p in m["parts"] if p.get("mask")}
-            new_pid = outfit.write(toc, new, variant, folder, base, staged, job, coverage)
+                        for p in m["parts"] if p.get("mask") and p["mask"] not in index.create}
+            new_pid = outfit.write(toc, new, variant, folder, base, staged, job, coverage, generated)
+        elif generated:
+            outfit.write(toc, new, None, folder, base, staged, job, set(), generated)
         else:
             repack.write(toc, new, staged, base, folder, copy_pak=False)
     finally:
         toc.close()
-    for ext in TRIPLE if variant else (".utoc", ".ucas"):
+    for ext in TRIPLE if variant or generated else (".utoc", ".ucas"):
         shutil.move(os.path.join(staged, base + ext),
                     os.path.join(folder, base + ext))
     make_playable(made, job)
     if variant:
         choices, labels = outfit.choices(utoc)
-        if not labels or choices.get(new_pid) != variant["name"].strip():
+        if not labels or choices.get(new_pid) != (variant["name"] if variant.get("replace") else variant["name"].strip()):
             raise Problem("The finished plugin did not contain the new outfit.")
         job.result(choices[new_pid], entry=new_pid)
+    elif direct and focus:
+        choices, _ = outfit.choices(utoc)
+        if focus not in choices:
+            raise Problem("The edited outfit is missing from the saved menu.")
+        job.result(choices[focus], entry=focus)
     if direct:
         job.harmless = False
         installation.update(entry, utoc, job, lib)

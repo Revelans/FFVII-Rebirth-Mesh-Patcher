@@ -349,7 +349,9 @@ export class Stage {
   enter(model) {
     this.model = model;
     model.info.parts.forEach((p, i) => {
-      if (p.opacity < 100) this.setPart(i, !p.off, p.opacity);
+      if (p.opacity < 100 || p.fades) {
+        this.setPart(i, !p.off, p.opacity, null, new Map((p.fades || []).map((g) => [g, g.opacity])));
+      }
     });
     this.weaponFit = 1;
     this.fitView = null;

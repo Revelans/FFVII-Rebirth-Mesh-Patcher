@@ -528,9 +528,10 @@ class Desk:
             raise Problem("Reopen the installed mod before updating it.")
         return self.started(self.jobs.start(
             "update" if direct else "outfit" if variant else "parts",
-            "Updating installed mod" if direct else "Adding outfit variant" if variant else "Saving edited copy",
+            "Updating installed mod" if direct else "Adding outfit variant"
+            if variant and not variant.get("replace") else "Saving edited copy",
             lambda job: workshop.without(e, off, job, self.options, self.library,
-                                         cuts, args.get("masks"), variant, direct)))
+                                         cuts, args.get("masks"), variant, direct, args.get("focus"))))
 
     # -- pak to Dresscode, in two steps with a form between them --------------
 

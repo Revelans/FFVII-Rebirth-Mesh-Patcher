@@ -44,7 +44,7 @@ SCRIPT_ENGINE_PACKAGE = ((1 << 62)
 
 def build_texture(package_name, export_name, width, height, mip,
                   pixel_format="PF_B8G8R8A8", lighting_guid=b"\0" * 16,
-                  cooked_hdr_size=None):
+                  cooked_hdr_size=None, linear=False):
     """
     A complete Texture2D package with one inline mip -- the shape every
     Dresscode preview/thumbnail uses, proven byte-identical against two mods'
@@ -60,6 +60,8 @@ def build_texture(package_name, export_name, width, height, mip,
                     "ImportedSize", "IntPoint", "LightingGuid", "NeverStream",
                     "None", "Package", pixel_format, export_name,
                     "StructProperty", "Texture2D"}, key=str.lower)
+    if linear:
+        names.append("SRGB")
     index = {n: i for i, n in enumerate(names)}
 
     props = [
@@ -68,6 +70,8 @@ def build_texture(package_name, export_name, width, height, mip,
         ("LightingGuid", ("struct_raw", "Guid", lighting_guid)),
         ("NeverStream", ("bool", True)),
     ]
+    if linear:
+        props.append(("SRGB", ("bool", False)))
     tagged_blob = (tagged.emit_properties(props, index.__getitem__)
                    + struct.pack("<II", index["None"], 0) + b"\0\0\0\0")
 
@@ -82,13 +86,13 @@ def build_texture(package_name, export_name, width, height, mip,
     if cooked_hdr_size is None:
         cooked_hdr_size = header_end
 
-    # FTexturePlatformData ahead of the mip. The lone u64 13 is constant on
-    # every cooked texture seen; the skip offset points just past the mip's
+    # FTexturePlatformData ahead of the mip. The pixel format is an FName.
+    # The skip offset points just past the mip's
     # trailing dimensions, 16 bytes after the pixel data ends.
     head_len = (len(tagged_blob) + 4 + 4 + 8 + 8 + 12
                 + 4 + len(pixel_format) + 1 + 8 + 4 + 20)
     native = (b"\x01\x00\x01\x00" + struct.pack("<i", 1)
-              + struct.pack("<Q", 13)
+              + struct.pack("<Q", index[pixel_format])
               + struct.pack("<Q", cooked_hdr_size + head_len + len(mip) + 16)
               + struct.pack("<iii", width, height, 1)
               + struct.pack("<i", len(pixel_format) + 1)

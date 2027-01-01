@@ -126,27 +126,37 @@ edited version, open the backup folder and install the saved mod.
 - **Opacity** fades the whole part in 3D. Drag or type a percentage
   from 0 to 100. Each piece has its own slider
   relative to the whole part. Two 50% settings give 25% opacity.
-  **Saves in game** means the editor can write that fade into the copy.
+  **Saves with outfit** means the editor writes a coverage texture into the mod.
+  The 3D preview shows the requested percentage. The in-game result
+  depends on the material. **Preview only** fades disappear on reload.
   Use the main mod without a competing transparency add-on. Check the
   preview for gaps where the artist left out covered geometry.
-- Game opacity uses a mod's own solid grayscale DXT1 **Coverage** texture.
-  Parts sharing a mask fade together. Individual pieces need separate areas
-  on the mask. At a distance, areas that merge use the whole part's level.
-  The slider sets coverage, so the exact appearance depends on the game.
-  Other fades are preview only. Keep the original for further edits after
-  saving individual fades, since the resulting mask is no longer solid.
+- The editor can update a mod's solid grayscale DXT1 **Coverage** texture.
+  For Dresscode outfits using local Standard Wide or Fabric Wide Detail
+  materials, it can also create a private mask and switch to the game's
+  matching coverage material. This conversion is experimental.
+  Materials supplied by another plugin remain preview only.
+  Parts sharing a mask fade together. For individual pieces, the editor
+  paints their UV triangles and stores the slider settings with the mask.
+  Pieces using the same texture pixels can affect each other in game.
 - **Find separate pieces** looks for disconnected geometry within a
   single section on models with one inline level of detail. Hover to
   highlight a piece or use **Solo** to isolate it within that part.
   Joined surfaces stay together. Classic mode also supports piece editing.
 - **Save edited copy** keeps whole parts reversible. For individual pieces,
   it collapses their triangles in the copy. Keep the original to get them back.
-- For a Dresscode costume, choose **Add outfit variant**, enter a unique
-  name and click **Save outfit variant**. The copy keeps the existing menu
-  and adds the edited outfit using its original preview image. Install
-  this copy in place of the previous plugin. To add another choice, edit
+- In **Edit parts** on an installed Dresscode set, **Overwrite** updates
+  the edited variant and keeps a backup. Check the name before confirming.
+  **Save copy** leaves the installed set alone.
+- To keep both looks, choose **Add variant**, enter a unique
+  name and save. The menu keeps the original and adds the edited outfit
+  using its original preview image. If you saved a separate copy, install
+  it in place of the previous plugin. To add another choice, edit
   the latest copy. This works for outfits that point directly to a mesh
   in a single costume list. Weapon and toggle entries stay unchanged.
+- **Manage variants → Edit parts** edits the selected outfit. Choose
+  **Overwrite variant** to update the installed set and keep a backup.
+  Clear **Update installed mod** to save a separate copy of the set.
 - **Manage variants → Add variant** starts from the selected outfit, even
   when it is the only one. Give it a new name and optionally edit parts.
   The original stays in the menu.

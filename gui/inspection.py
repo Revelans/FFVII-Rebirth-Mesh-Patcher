@@ -25,9 +25,8 @@ def pieces(entry, pid, section, grid=None):
                 if grid and len(found["groups"]) > 1:
                     bounds = opacity.regions(payload, mesh, section, found)
                     if bounds is not None:
-                        rects = opacity.boxes(bounds, *grid)
-                        for k, group in enumerate(found["groups"]):
-                            group["separate"] = opacity.separate(rects, k)
+                        for group in found["groups"]:
+                            group["separate"] = True
                 return found
             except meshparts.Unreadable as ex:
                 raise Problem(str(ex))
@@ -69,8 +68,11 @@ def parts(entry):
         try:
             index = opacity.Index(toc)
             meshes = meshparts.read_container(toc, index)
-            index.identify(meshes)
+            index.identify(meshes, generate=bool(choices))
             for mesh in meshes:
+                for i, p in enumerate(mesh["parts"]):
+                    if p.get("saved"):
+                        p["split"] = opacity.restore(toc.read(mesh["chunk"]), mesh, i, p["saved"])
                 mesh["pid"] = "%016x" % toc.package_id(mesh["chunk"])
         finally:
             toc.close()
@@ -90,7 +92,7 @@ def parts(entry):
         # exports share a package. The GUI saves by package ID, so it
         # cannot safely change just one of those exports.
         rows = [dict(number=next(numbers), slot=p["slot"], material=p["material"],
-                     mask=p.get("mask"), opacity=p.get("opacity", 100), grid=p.get("grid"),
+                     mask=p.get("mask"), split=p.get("split"), opacity=p.get("opacity", 100), grid=p.get("grid"),
                      triangles=p["triangles"], disabled=p["disabled"])
                 for p in m["parts"]] if not issue else []
         if not issue and packages[m["pid"]] > 1:

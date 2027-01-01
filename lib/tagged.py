@@ -149,6 +149,7 @@ def _read_array(r, inner, end):
 #     ("str", text)                        StrProperty
 #     ("name", text)                       NameProperty
 #     ("obj", package_index)               ObjectProperty (FPackageIndex)
+#     ("int", value)                       IntProperty
 #     ("enum", enum_type, value_name)      EnumProperty
 #     ("byte_enum", enum_type, value_name)  ByteProperty holding an enum FName
 #                                          (blueprint enum class properties,
@@ -175,7 +176,7 @@ def collect_names(props, out):
     for name, spec in props:
         kind = spec[0]
         out.add(name)
-        out.add({"str": "StrProperty", "obj": "ObjectProperty",
+        out.add({"str": "StrProperty", "obj": "ObjectProperty", "int": "IntProperty",
                  "name": "NameProperty",
                  "enum": "EnumProperty", "byte_enum": "ByteProperty",
                  "bool": "BoolProperty",
@@ -239,6 +240,8 @@ def emit_properties(props, name_of):
             out += tag(name, "NameProperty", fname(spec[1]))
         elif kind == "obj":
             out += tag(name, "ObjectProperty", struct.pack("<i", spec[1]))
+        elif kind == "int":
+            out += tag(name, "IntProperty", struct.pack("<i", spec[1]))
         elif kind == "enum":
             out += tag(name, "EnumProperty", fname(spec[2]), fname(spec[1]))
         elif kind == "byte_enum":

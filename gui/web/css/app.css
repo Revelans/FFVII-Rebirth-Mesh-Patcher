@@ -425,7 +425,10 @@ svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-widt
 .piece-toggle small { display: block; color: var(--dim); font-size: 11px; }
 .piece-toggle.off, .piece-toggle.off svg { color: var(--faint); }
 .part-mode, .part-variant .field, .part-variant select { margin-bottom: 8px; }
-.part-variant select { width: 100%; }
+.either.part-mode.installed { grid-template-columns: repeat(3, 1fr); }
+.part-mode.installed button { padding-inline: 3px; }
+.part-variant select, .part-mode ~ select { width: 100%; }
+.part-mode ~ select { margin-bottom: 8px; }
 .part-variant .field input { padding: 8px 10px; }
 .part-history { display: flex; align-items: center; gap: 5px; }
 .part-history button {
@@ -471,6 +474,7 @@ svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-widt
 .variant-row .field input[aria-invalid=true] { border-color: var(--amber); }
 .variant-row .link { color: var(--red); min-width: 50px; }
 .variant-actions { display: grid; justify-items: end; gap: 8px; }
+.variant-actions .edit-variant { color: var(--ink); }
 .variant-actions .add-variant { color: var(--mako); display: flex; align-items: center; gap: 4px; }
 .variant-actions .add-variant svg { width: 14px; height: 14px; }
 .variant-row .link:disabled { opacity: .45; }

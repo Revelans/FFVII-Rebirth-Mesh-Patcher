@@ -51,8 +51,8 @@ def _append(data, source, label, path):
     return _change(data, source, label, path)
 
 
-def _change(data, source, label, path=None):
-    """A path appends a clone. Otherwise replace the row or remove it."""
+def _change(data, source, label, path=None, replace=False):
+    """Append a clone or edit one menu row, including shared mesh paths."""
     rows = moddata.read_outfits(data)
     z = zen.ZenPackage(data)
     if len(z.exports) != 1:
@@ -103,7 +103,9 @@ def _change(data, source, label, path=None):
         row[a-first:b-first] = value
     expected = rows.copy()
     last = reader.o
-    if path:
+    if path and replace:
+        expected[source] = dict(rows[source], name=label, skeletal_mesh=path)
+    elif path:
         first = last = end
         expected.append(dict(rows[source], name=label, skeletal_mesh=path))
     elif label:
@@ -170,11 +172,11 @@ def _pak(path, assets):
     return pakfile.build_plugin(mount, entries, compressor=iostore.oodle_compress, seed=seed)
 
 
-def write(toc, edited, variant, folder, base, staged, job, coverage):
+def write(toc, edited, variant, folder, base, staged, job, coverage, generated=None):
     """Keep original packages. Fork just the mesh and dependency chains
     leading to editable masks, so the original outfit stays independent."""
-    source = int(variant["pid"], 16)
-    label = str(variant["name"]).strip()
+    source = int(variant["pid"], 16) if variant else next(iter(generated))[0]
+    label = str(variant["name"]).strip() if variant else None
     job.step("Reading the Dresscode menu")
     # Keep the original payloads for the writer so each large mesh is read
     # only once during assembly. The much larger texture bulks stay on disk.
@@ -211,6 +213,15 @@ def write(toc, edited, variant, folder, base, staged, job, coverage):
             merged[toc.package_id(i)]["bulks"].append((cid, toc, i))
         elif cid[11] not in (2, 10):
             raise Problem("This plugin contains extra files that cannot be copied safely.")
+    if not variant:
+        for i, data in edited.items():
+            pkg = merged[toc.package_id(i)]
+            if toc.chunk_ids[i][11] == 2:
+                pkg["data"] = data
+            else:
+                pkg["bulks"] = [(b[0], data) if len(b) == 3 and b[2] == i else b
+                                for b in pkg["bulks"]]
+        return _finish(toc, packages, merged, plugin, folder, base, staged, job, [], generated, {})
     if len(menus) != 1:
         raise Problem("Choose a Dresscode mod with a single costume list.")
     menu = merged[menus[0]]
@@ -275,7 +286,22 @@ def write(toc, edited, variant, folder, base, staged, job, coverage):
     path = rename.map_path(rows[row]["skeletal_mesh"], moves)
     if not any(a["object_path"].lower() == path.lower() for a in assets):
         raise Problem("The outfit does not point to a standalone mesh.")
-    menu["data"] = _append(menu["data"], row, label, path)
+    if variant.get("replace"):
+        if rows[row]["name"] != variant["name"]:
+            raise Problem("Reopen the variant before saving changes.")
+        menu["data"] = _change(menu["data"], row, variant["name"], path, replace=True)
+    else:
+        menu["data"] = _append(menu["data"], row, label, path)
+    _finish(toc, packages, merged, plugin, folder, base, staged, job, assets, generated, ids)
+    return "%016x" % ids[source]
+
+
+def _finish(toc, packages, merged, plugin, folder, base, staged, job, assets, generated, ids):
+    from gui import coverage
+    for (owner, mat), edit in (generated or {}).items():
+        if ids and owner not in ids:
+            raise Problem("Choose just one outfit for the new variant.")
+        coverage.attach(merged, packages, ids.get(owner, owner), mat, edit, assets)
     pak = _pak(Path(folder, base + ".pak"), assets)
     hdr, order = mkdc._container_header(toc.container_id, merged)
     build = SimpleNamespace(plugin=plugin, merged=merged, tick=job.step, template_toc=toc)
@@ -287,5 +313,4 @@ def write(toc, edited, variant, folder, base, staged, job, coverage):
     target.with_suffix(".pak").write_bytes(pak)
     errors = rename.verify(str(target))
     if errors:
-        raise Problem("The new plugin failed verification. " + errors[0])
-    return "%016x" % ids[source]
+        raise Problem("The edited plugin failed verification. " + errors[0])

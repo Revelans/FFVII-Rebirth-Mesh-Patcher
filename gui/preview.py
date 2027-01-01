@@ -966,11 +966,21 @@ def model(world, pid, posed=True, motion=False):
              for s in sections]
     tri = index.reshape(-1, 3)
     faces = {}
-    for s in parts:
+    for section, s in enumerate(parts):
         m = materials[s["material"]] if s["material"] < len(materials) else {}
         own = tri[s["start"] // 3:s["start"] // 3 + s["count"] // 3]
         if "coverage" in m.get("textures", ()):
             s["paired"] = _paired(pos, own)
+            if m.get("coverageSurface") and isinstance(src, Mod):
+                from gui import opacity
+                texture_id = int(m["textures"]["coverage"], 16)
+                if texture_id in src.chunks:
+                    saved = opacity.settings(src.package(texture_id))
+                    if saved:
+                        layout = meshparts.read_export(payload, 0, payload, {})
+                        groups = opacity.restore(payload, layout, section, saved[1])["groups"]
+                        s["opacity"] = saved[0]
+                        s["fades"] = [g for g in groups if g["opacity"] < 100]
         if m.get("kind") in ("eye", "skin"):
             faces.setdefault(m["kind"], []).append(np.unique(own))
     for eyes in faces.get("eye", ()):
