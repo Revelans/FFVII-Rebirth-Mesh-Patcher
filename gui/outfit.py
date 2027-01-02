@@ -1,5 +1,6 @@
-﻿"""Append a selectable outfit to a copy of an existing Dresscode plugin."""
+"""Append a selectable outfit to a copy of an existing Dresscode plugin."""
 from collections import defaultdict
+from contextlib import ExitStack
 from pathlib import Path
 import re
 import struct
@@ -173,12 +174,16 @@ def _pak(path, assets):
     return pakfile.build_plugin(mount, entries, compressor=iostore.oodle_compress, seed=seed)
 
 
-def write(toc, edited, variant, folder, base, staged, job, coverage, generated=None):
+def write(toc, edited, variant, folder, base, staged, job, coverage, generated=None, transfer=None):
     """Keep original packages. Fork just the mesh and dependency chains
     leading to editable masks, so the original outfit stays independent."""
-    source = int(variant["pid"], 16) if variant else next(iter(generated))[0]
+    standalone = transfer and not variant
+    if standalone:
+        source = int(transfer[1]["pid"], 16)
+    else:
+        source = int(variant["pid"], 16) if variant else next(iter(generated))[0]
     label = str(variant["name"]).strip() if variant else None
-    job.step("Reading the Dresscode menu")
+    job.step("Reading the costume" if standalone else "Reading the Dresscode menu")
     # Keep the original payloads for the writer so each large mesh is read
     # only once during assembly. The much larger texture bulks stay on disk.
     packages, merged, menus, refs, exports = {}, {}, [], {}, {}
@@ -214,6 +219,16 @@ def write(toc, edited, variant, folder, base, staged, job, coverage, generated=N
             merged[toc.package_id(i)]["bulks"].append((cid, toc, i))
         elif cid[11] not in (2, 10):
             raise Problem("This plugin contains extra files that cannot be copied safely.")
+    if standalone:
+        from gui import transplant
+        if plugin != "Game":
+            raise Problem("Convert this pak to Dresscode before transplanting.")
+        donor, args = transfer
+        root = f"/Game/OutfitEdits/{source:016x}/{len(packages)}/"
+        with ExitStack() as stack:
+            transplant.attach(merged[source], donor, args, root, merged, [], stack)
+            _container(toc, merged, plugin, "../../../End/Content/", base, staged, job)
+        return
     if not variant:
         for i, data in edited.items():
             pkg = merged[toc.package_id(i)]
@@ -299,7 +314,13 @@ def write(toc, edited, variant, folder, base, staged, job, coverage, generated=N
         menu["data"] = _change(menu["data"], row, variant["name"], path, replace=True)
     else:
         menu["data"] = _append(menu["data"], row, label, path)
-    _finish(toc, packages, merged, plugin, folder, base, staged, job, assets, generated, ids)
+    with ExitStack() as stack:
+        if transfer:
+            from gui import transplant
+            job.step("Fitting the transplanted part")
+            donor, args = transfer
+            transplant.attach(merged[ids[source]], donor, args, root, merged, assets, stack)
+        _finish(toc, packages, merged, plugin, folder, base, staged, job, assets, generated, ids)
     return "%016x" % ids[source]
 
 
@@ -310,14 +331,18 @@ def _finish(toc, packages, merged, plugin, folder, base, staged, job, assets, ge
             raise Problem("Choose just one outfit for the new variant.")
         coverage.attach(merged, packages, ids.get(owner, owner), mat, edit, assets)
     pak = _pak(Path(folder, base + ".pak"), assets)
+    _container(toc, merged, plugin, toc.mount, base, staged, job)
+    Path(staged, base + ".pak").write_bytes(pak)
+
+
+def _container(toc, merged, plugin, mount, base, staged, job):
     hdr, order = mkdc._container_header(toc.container_id, merged)
     build = SimpleNamespace(plugin=plugin, merged=merged, tick=job.step, template_toc=toc)
     directory, stem, _, _ = mkdc._write_container(
-        build, toc.container_id, toc.mount, hdr, order, staged)
+        build, toc.container_id, mount, hdr, order, staged)
     target = Path(staged, base + ".utoc")
     for ext in (".utoc", ".ucas"):
         Path(directory, stem + ext).replace(target.with_suffix(ext))
-    target.with_suffix(".pak").write_bytes(pak)
     errors = rename.verify(str(target))
     if errors:
-        raise Problem("The edited plugin failed verification. " + errors[0])
+        raise Problem("The edited mod failed verification. " + errors[0])

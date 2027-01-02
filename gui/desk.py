@@ -23,7 +23,7 @@ from formats import weapons
 
 from gui import inspection, installation, library
 from gui import pictures
-from gui import playback, preview
+from gui import playback, preview, transplant
 from gui import settings
 from gui import workshop
 from gui.jobs import Jobs, Stopped, plain, sweep
@@ -71,10 +71,10 @@ class Desk:
         self.key = secrets.token_urlsafe(24)
         self.found = dict(game=config.GAME_DIR, oodle=config.OODLE_DLL)
         for table, names in (
-                (self.server.get, "state mods model motion texture art portrait places inspect parts pieces"),
-                (self.server.post, "awake show refresh keep fix undo stop batch "
+                (self.server.get, "state mods model motion transplant texture art portrait places inspect parts pieces"),
+                (self.server.post, "transplant awake show refresh keep fix undo stop batch "
                                    "forget settings choose open draft picture "
-                                   "publish discard to_pak move without variants install uninstall search "
+                                   "publish discard to_pak move without graft variants install uninstall search "
                                    "use_found quit")):
             for name in names.split():
                 table[name] = getattr(self, "do_" + name)
@@ -298,6 +298,38 @@ class Desk:
         with self.guard(args):
             return Raw(preview.model(self.world(args), pid_of(args.get("pid")),
                                      motion=args.get("motion") == "1"))
+
+    def donor(self, args):
+        entry = self.entry({"id": args["donor"]})
+        if entry.stamp != args["donor_stamp"] or entry.stamp != library.stamp(entry.utoc):
+            raise Problem("The donor changed. Reopen Transplant.")
+        return preview.open_mod(entry.utoc)
+
+    def do_transplant(self, args):
+        target = preview.open_mod(self.entry(args).utoc)
+        mesh = transplant.Mesh(target.package(pid_of(args["pid"])))
+        parts = transplant.selection(mesh, self.donor(args), args)
+        return Raw(parts[0].model(parts))
+
+    def do_graft(self, args):
+        self.ready()
+        self.idle()
+        entry = self.entry(args)
+        if (entry.stamp != args.get("stamp") or entry.stamp != library.stamp(entry.utoc)
+                or self.options["old_game"]):
+            raise Problem("Reopen the receiving costume with target version 1.005.")
+        donor = self.donor(args)
+        direct = args.get("direct") is True
+        if direct and (entry.origin or not entry.plugin):
+            raise Problem("Reopen the installed Dresscode costume before updating it.")
+        variant = None
+        if entry.plugin:
+            variant = dict(pid=args["pid"], row=int(args["row"]), name=args["name"])
+        return self.started(self.jobs.start(
+            "update" if direct else "outfit",
+            "Adding variant to installed mod" if direct else "Saving transplanted outfit",
+            lambda job: workshop.without(entry, {}, job, self.options, self.library,
+                                         variant=variant, direct=direct, transfer=(donor, args))))
 
     def do_motion(self, args):
         try:

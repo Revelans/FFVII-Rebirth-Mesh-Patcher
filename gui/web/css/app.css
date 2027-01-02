@@ -493,3 +493,105 @@ svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-widt
 .variant-row.removed .field { opacity: .55; text-decoration: line-through; }
 .variant-row.removed .link { color: var(--mako); }
 .ask p { max-height: 48vh; overflow-y: auto; }
+.graft input:not([type=range]), .graft-actions input {
+  background: var(--well-2); border: 1px solid var(--line-2); border-radius: 9px;
+  color: var(--ink); padding: 7px 10px; user-select: text;
+}
+.graft select, .graft input[type=search] { width: 100%; margin-bottom: 7px; text-overflow: ellipsis; }
+.graft .setup { font-size: 12px; color: var(--dim); }
+.graft-actions, .graft-axis { gap: 8px; align-items: center; margin: 6px 0; }
+.graft-actions { display: flex; justify-content: space-between; }
+.graft-actions input, .graft-axis input[type=range] { flex: 1; min-width: 0; accent-color: var(--mako); }
+.graft-axis { font-size: 13px; display: grid; grid-template-columns: 55px 1fr 75px; }
+.graft-axis input { width: 100%; padding: 5px; }
+.graft-axis input[type=number]:invalid { border-color: var(--amber); }
+.graft-gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.graft-gallery p { grid-column: 1 / -1; }
+.graft-gallery button { border-radius: 12px; background: var(--well); border: 1px solid var(--line); text-align: left; padding: 0 0 10px; overflow: hidden; align-self: stretch; }
+.graft-gallery button:hover, .graft-gallery button:focus-visible { background: var(--well-2); border-color: var(--mako); }
+.graft-gallery span { display: grid; place-items: center; height: clamp(116px, 20vh, 185px); background: radial-gradient(ellipse at bottom, rgba(var(--stream), .18), transparent); }
+.graft-gallery img { height: 100%; width: 100%; min-height: 0; object-fit: contain; }
+.graft-gallery small, .graft-gallery b { display: block; margin: 6px 9px 0; font-size: 12px; line-height: 1.25; overflow-wrap: anywhere; }
+.graft-gallery small { color: var(--mako); }
+.graft-gallery b { margin-top: 3px; font-size: 13px; }
+.graft strong { display: block; font-size: 14px; margin-bottom: 12px; overflow-wrap: anywhere; }
+.graft .setup { margin: 9px 0; line-height: 1.45; }
+.graft .soft { font-size: 13px; min-height: 34px; }
+.graft select + .soft { width: 100%; }
+.graft-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 7px; }
+.graft-filters input { grid-column: 1 / -1; }
+.graft-destination { margin-bottom: 7px; }
+body:has(#sheet:not([hidden]) .graft.inspecting) #motion { visibility: hidden; }
+.group-tools { grid-template-columns: repeat(3,minmax(0,1fr)); margin-block: 6px; }
+.group-tools button { padding: 8px 2px; }
+.group-picker { margin: 7px 0; }
+.group-picker small { color: var(--dim); font-size: 12px; line-height: 1.45; display: block; }
+.group-picker .piece-bar { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+.group-picker .piece-bar b { margin-right: auto; }
+.group-picker summary { cursor: pointer; font-size: 13px; color: var(--mako); padding-block: 6px; }
+.group-picker select { width: 100%; }
+.group-pieces { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 3px; overflow-y: auto; max-height: 148px; }
+.group-pieces label { cursor: pointer; font-size: 12px; padding: 5px; background: var(--well); border-radius: 6px; }
+.group-pieces label:has(:checked) { color: var(--mako); background: var(--well-2); }
+.group-pieces input[type=checkbox] { width: auto; margin-right: 5px; accent-color: var(--mako); vertical-align: middle; }
+.selection-box { position: fixed; z-index: 11; pointer-events: none; border: 1px solid var(--mako); background: rgba(var(--stream),.15); }
+.group-actions { display: flex; gap: 4px; margin: 8px 0; }
+.group-actions .soft { flex: 1; min-height: 32px; font-size: 13px; padding: 3px; }
+.selection-summary { display: flex; flex-wrap: wrap; gap: 4px; max-height: 76px; overflow: auto; }
+.selection-summary button { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 5px 8px; background: var(--well-2); border-radius: 7px; color: var(--mako); font-size: 12px; }
+.selection-summary button:hover { color: var(--ink); background: rgba(var(--stream), .2); }
+.group-picker .piece-bar button { font-size: 12px; }
+.group-picker .piece-bar button:disabled { opacity: .45; }
+.group-picker > select { margin: 5px 0 0; font-size: 13px; }
+.part-history:has(button:nth-child(5)) { gap: 3px; }
+.part-history:has(button:nth-child(5)) button { padding-inline: 5px; }
+/* Transplant keeps navigation and the current action outside the scroll area. */
+.graft-progress { display: flex; gap: 3px; margin-top: 10px; }
+.graft-progress button { display: flex; flex: 1; gap: 4px; align-items: center; justify-content: center; padding: 5px 0; border-bottom: 2px solid var(--line); color: var(--dim); font-size: 12px; }
+.graft-progress button span { font-size: 10px; }
+.graft-progress .current { color: var(--mako); border-color: var(--mako); font-weight: 700; }
+.graft-progress button:disabled { cursor: default; }
+.graft-progress button:disabled:not(.current) { color: var(--faint); }
+.graft-progress button:enabled:hover { color: var(--ink); background: var(--well-2); }
+#sheet > header:has(.graft-progress) { padding-bottom: 3px; }
+#sheet:has(.graft) > footer p:empty, .graft .setup:empty { display: none; }
+.graft-footer { display: flex; align-items: center; gap: 10px; }
+.graft-footer .main { flex: 1; padding-inline: 10px; font-size: 14px; }
+.graft-footer .soft, .graft-footer .link { font-size: 13px; padding: 0 10px; min-height: 40px; }
+.graft-footer .soft:disabled { opacity: .45; }
+.graft-line { display: flex; gap: 12px; align-items: center; margin: 5px 0 12px; }
+.graft-line .link { flex: none; font-size: 13px; }
+.graft-line strong { margin: 0; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; font-size: 13px; margin-left: auto; }
+.graft-cue { position: fixed; z-index: 10; top: var(--gap); left: calc((100vw - var(--sheet)) / 2); transform: translateX(-50%); display: flex; align-items: center; gap: 8px; color: var(--mako); font-size: 14px; font-weight: 600; border: 1px solid var(--line-2); background: rgba(8,25,38,.87); border-radius: 18px; padding: 9px 15px; pointer-events: none; }
+.graft-cue svg { width: 18px; height: 18px; }
+.graft-list { background: var(--well); border-radius: 12px; padding: 0 12px; margin-block: 8px; }
+.graft-list summary { padding-block: 10px; color: var(--dim); font-size: 13px; cursor: pointer; overflow-wrap: anywhere; }
+.graft-list summary:hover, .graft-list summary.active { color: var(--mako); }
+.graft-list .group-actions { margin-top: 0; }
+.graft-picked { color: var(--mako); padding: 12px 0; border-top: 1px solid var(--line); }
+.graft-transform { margin: 10px 0; }
+.graft-fit .graft-axis { min-height: 30px; }
+.graft-fit input[type=number] { padding: 5px; }
+.graft-recap { padding: 14px 14px 3px; border-radius: 12px; background: var(--well); margin: 8px 0 15px; }
+.graft-recap small { display: block; color: var(--mako); margin-bottom: 4px; font-size: 12px; }
+.graft .field input { width: 100%; }
+.graft .group-picker > select { margin-bottom: 0; }
+.graft > div > .group-picker { margin-top: 10px; }
+@media (max-height: 680px) {
+  .graft-progress { margin-top: 2px; }
+  #sheet:has(.graft) > header { padding-top: 8px; }
+  #sheet:has(.graft) > footer { padding-block: 8px; }
+  .graft-line { margin-block: 0 5px; }
+  #sheet .graft-fit h4 { margin-top: 10px; }
+  .graft-fit .setup { margin-top: 0; }
+  .graft-fit .graft-axis, .graft-transform { margin-block: 4px; }
+}
+#sheet .graft-browse .graft-line h4 { margin: 0 0 0 auto; }
+.graft-browse .graft-line { margin: 6px 0 10px; font-size: 14px; font-weight: 600; }
+.graft-browse .graft-filters { position: sticky; top: -6px; z-index: 1; padding-top: 7px; background: linear-gradient(#142936, #0c2130); border-radius: 10px; }
+.graft-recap .graft-removed { color: var(--dim); margin-bottom: 8px; }
+.graft-fit .graft-actions { margin-top: 10px; }
+.graft-fit .graft-actions button, .graft-line button { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; }
+.graft-fit .graft-actions button[aria-pressed=true] { color: var(--ink); }
+.graft-fit button.soft:has(+ .graft-axis) { width: 100%; }
+body:has(.graft-cue:not([hidden])) #motion { visibility: hidden; }

@@ -692,7 +692,7 @@ def variants(entry, names, direct, job, options, lib):
             deliver(made, home_for(entry, options), job, lib, entry.title)
 
 
-def without(entry, off, job, options, lib, cuts=None, masks=None, variant=None, direct=False, focus=None):
+def without(entry, off, job, options, lib, cuts=None, masks=None, variant=None, direct=False, focus=None, transfer=None):
     """
     A copy of the mod with parts of its models switched off. `off` is
     {package ID: [part numbers]}, counted in the order the model stores them.
@@ -708,6 +708,8 @@ def without(entry, off, job, options, lib, cuts=None, masks=None, variant=None, 
     name = convert.folder_name(entry.title) or entry.key
     job.harmless = True
     suffix = " (edited)" if masks else " (parts left out)"
+    if transfer:
+        suffix = " (transplant)"
     if variant:
         suffix = " (with outfit variant)"
     made = os.path.join(job.temp(), name + suffix)
@@ -762,7 +764,7 @@ def without(entry, off, job, options, lib, cuts=None, masks=None, variant=None, 
                 new[m["chunk"]] = edited
         if seen != set(off):
             raise Problem("The models changed. Reopen the editor.")
-        if not new and not variant and not generated:
+        if not new and not variant and not generated and not transfer:
             raise Problem("Nothing to change: the mod is like that already.")
         folder, base = os.path.split(os.path.splitext(utoc)[0])
         staged = job.temp()
@@ -772,9 +774,9 @@ def without(entry, off, job, options, lib, cuts=None, masks=None, variant=None, 
             coverage = {toc.package_id(index.exports[int(p["mask"], 16)])
                         for m in meshes if toc.package_id(m["chunk"]) == int(variant["pid"], 16)
                         for p in m["parts"] if p.get("mask") and p["mask"] not in index.create}
-            new_pid = outfit.write(toc, new, variant, folder, base, staged, job, coverage, generated)
-        elif generated:
-            outfit.write(toc, new, None, folder, base, staged, job, set(), generated)
+            new_pid = outfit.write(toc, new, variant, folder, base, staged, job, coverage, generated, transfer)
+        elif generated or transfer:
+            outfit.write(toc, new, None, folder, base, staged, job, set(), generated, transfer)
         else:
             repack.write(toc, new, staged, base, folder, copy_pak=False)
     finally:
@@ -788,6 +790,8 @@ def without(entry, off, job, options, lib, cuts=None, masks=None, variant=None, 
         if not labels or choices.get(new_pid) != (variant["name"] if variant.get("replace") else variant["name"].strip()):
             raise Problem("The finished plugin did not contain the new outfit.")
         job.result(choices[new_pid], entry=new_pid)
+    elif transfer:
+        job.result(entry.title, entry=transfer[1]["pid"])
     elif direct and focus:
         choices, _ = outfit.choices(utoc)
         if focus not in choices:

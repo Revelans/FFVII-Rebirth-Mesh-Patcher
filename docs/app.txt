@@ -36,6 +36,25 @@ and click "Restore". If you opened a folder, reopen it first.
 
 More options
 
+To borrow a part, open the receiving costume and choose Transplant.
+Filter by character and choose a costume picture. Click the model to
+pick a whole part, or choose Single piece and click a smaller detail.
+Use Isolate selection to see it alone, then Try on to check the fit.
+To swap parts, open Replace an existing part.
+Use Follow body for clothing. For a decoration, choose a joint and
+click Place on model. Highlight shows the borrowed pieces on the outfit.
+Adjust the fit, then choose Review & save.
+For an installed Dresscode set, close the game and choose Installed set
+to add the variant to the game and keep a backup. A separate copy
+won't appear in the game until you install it in place of the original.
+
+In Transplant or Edit parts, choose Group to work on several pieces.
+Click pieces to add or remove them. Drag a box with Box + to add visible
+pieces or Box − to remove them. Use the filter to pick from just one part.
+Alt-drag rotates in box mode. Select from list reaches covered pieces.
+In Edit parts, Hide, Show, Solo and Opacity apply to the group.
+Undo pick changes the selection. Undo reverses an edit.
+
 In Edit parts, choose Pick and click the 3D model to jump to a piece.
 Drag up to look from below. Right-drag to pan and scroll to zoom.
 Press Esc to stop picking. In Classic mode, use Adjust to find pieces.

@@ -324,6 +324,7 @@ export class Stage {
     const old = this.model;
     if (!old) return this.leaving;
     this.motion.detach();
+    this.markGroup([]);
     this.point(-1);
     this.drop();
     this.spin = 0;
@@ -458,7 +459,31 @@ export class Stage {
   }
 
   // Light up one part, for the list of parts next to it.
-  point(i, piece) {
+  markGroup(entries, isolate = false) {
+    for (const mesh of this.marked || []) {
+      mesh.removeFromParent();
+      mesh.geometry.attributes = {};
+      mesh.geometry.dispose();
+    }
+    this.marked = [];
+    const model = this.inspection || this.model;
+    for (const [i, groups] of entries) {
+      const mesh = model.meshes[i].clone(false);
+      const piece = groups ? { runs: [...groups].flatMap(g => g.runs),
+        count: [...groups].reduce((n, g) => n + g.count, 0) }
+        : { runs: [0, model.info.parts[i].count / 3], count: model.info.parts[i].count / 3 };
+      mesh.geometry = pieceGeometry(model, i, piece);
+      mesh.visible = true;
+      mesh.castShadow = mesh.receiveShadow = false;
+      mesh.renderOrder = 4;
+      if (!isolate) mesh.material = this.pointing ||= highlight(this.shared);
+      model.group.add(mesh);
+      this.marked.push(mesh);
+    }
+    return this.marked;
+  }
+
+  point(i, piece, model = this.inspection || this.model) {
     if (this.pointer?.pieceGeometry) {
       const g = this.pointer.pieceGeometry;
       g.attributes = {}; // borrowed from the model
@@ -466,24 +491,53 @@ export class Stage {
     }
     this.pointer?.removeFromParent();
     this.pointer = null;
-    const mesh = this.model?.meshes[i];
+    const mesh = model?.meshes[i];
     if (!mesh) return;
     this.pointing ||= highlight(this.shared);
     this.pointer = mesh.clone(false);
     if (piece) {
-      this.pointer.geometry = this.pointer.pieceGeometry = pieceGeometry(this.model, i, piece);
+      this.pointer.geometry = this.pointer.pieceGeometry = pieceGeometry(model, i, piece);
     }
     this.pointer.material = this.pointing;
     this.pointer.visible = true;
     this.pointer.castShadow = this.pointer.receiveShadow = false;
     this.pointer.renderOrder = 4;
-    this.model.group.add(this.pointer);
+    model.group.add(this.pointer);
+  }
+
+  // Borrow the stage for a static fitting reference. Keep the live pose,
+  // camera and costume intact while the user inspects the other outfit.
+  inspect(model) {
+    if (this.inspection === model) return;
+    this.point(-1);
+    if (this.inspection) {
+      this.inspection.group.removeFromParent();
+      const { target, view, goal } = this.beforeInspection;
+      target.group.visible = true;
+      if (target.twin) target.twin.visible = true;
+      Object.assign(this.goal, goal);
+      this.viewName = view;
+      this.onView?.(view);
+      this.beforeInspection = null;
+    }
+    this.inspection = model;
+    if (model) {
+      const target = this.model;
+      this.beforeInspection = { target, view: this.viewName, goal: { ...this.goal, at: this.goal.at.clone() } };
+      target.group.visible = false;
+      if (target.twin) target.twin.visible = false;
+      this.turn.add(stand(model).group);
+      this.goal.yaw = this.look.yaw = this.turn.rotation.y = 0;
+      this.view('full');
+    }
+    this.spin = 0;
+    this.hurry = true;
   }
 
   // --- where the camera looks -----------------------------------------------
 
   view(name, now = false) {
-    const m = this.model;
+    const m = this.inspection || this.model;
     if (!m) return;
     const goal = this.goal, marks = m.info.marks || {};
     const lift = m.group.position;
@@ -512,8 +566,8 @@ export class Stage {
     }
   }
 
-  distance(zoom, width = this.model?.width ?? 0.7, fit = this.weaponFit) {
-    const m = this.model;
+  distance(zoom, width = (this.inspection || this.model)?.width ?? 0.7, fit = this.inspection ? 1 : this.weaponFit) {
+    const m = this.inspection || this.model;
     const height = m ? m.height : 1.75;
     const { h, w } = this.size, f = this.frame;
     const half = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
@@ -585,7 +639,7 @@ export class Stage {
   }
 
   pickPart(x, y) {
-    const model = this.model;
+    const model = this.inspection || this.model;
     if (!model?.pickable) return null;
     const rect = this.canvas.getBoundingClientRect();
     const ray = new THREE.Raycaster();
@@ -609,7 +663,7 @@ export class Stage {
         if (!nearest || hit.distance < nearest.distance) {
           // Edited sections use a local index. Untouched sections share the
           // model index. Faded pieces have a separate, compact draw.
-          nearest = { index, piece, triangle: hit.faceIndex - geometry.drawRange.start / 3,
+          nearest = { index, piece, point: hit.point, triangle: hit.faceIndex - geometry.drawRange.start / 3,
             distance: hit.distance };
         }
       }
@@ -630,6 +684,11 @@ export class Stage {
       c.setPointerCapture(e.pointerId);
       held = { id: e.pointerId, x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey };
       if (this.onPick && !held.pan && e.button === 0) held.pick = this.onPick;
+      if (held.pick?.box && !e.altKey) {
+        held.box = document.createElement('div');
+        held.box.className = 'selection-box';
+        document.body.append(held.box);
+      }
       this.spin = 0;
       this.touched = this.time;
       c.classList.add('held');
@@ -637,6 +696,11 @@ export class Stage {
     c.addEventListener('pointermove', (e) => {
       if (!held || e.pointerId !== held.id) return;
       const dx = e.clientX - held.x, dy = e.clientY - held.y;
+      if (held.box) {
+        Object.assign(held.box.style, { left: Math.min(held.x, e.clientX) + 'px',
+          top: Math.min(held.y, e.clientY) + 'px', width: Math.abs(dx) + 'px', height: Math.abs(dy) + 'px' });
+        return;
+      }
       if (held.pick && Math.hypot(dx, dy) < 5) return;
       held.pick = null;
       held.x = e.clientX; held.y = e.clientY;
@@ -654,14 +718,19 @@ export class Stage {
       this.touched = this.time;
     });
     this.drop = () => {
+      held?.box?.remove();
       if (held && c.hasPointerCapture(held.id)) c.releasePointerCapture(held.id);
       held = null;
       c.classList.remove('held');
     };
     c.addEventListener('pointerup', (e) => {
       if (held?.id !== e.pointerId) return;
-      const pick = held.pick;
+      const { pick, box, x, y } = held;
       this.drop();
+      if (box && pick === this.onPick && pick.box && Math.hypot(e.clientX-x, e.clientY-y) >= 5) {
+        pick.box(x, y, e.clientX, e.clientY);
+        return;
+      }
       if (pick && pick === this.onPick) pick(this.pickPart(e.clientX, e.clientY));
     });
     c.addEventListener('pointercancel', this.drop);
@@ -677,7 +746,7 @@ export class Stage {
       if (!this.model) return;
       const before = this.goal.zoom;
       const after = clamp(before * Math.exp(-e.deltaY * 0.0013), 0.8,
-        Math.max(8, this.model.height / 0.2) * this.closeScale());
+        Math.max(8, (this.inspection || this.model).height / 0.2) * this.closeScale());
       const k = this.metres();
       const f = this.frame;
       const dx = (e.clientX - (f.x + f.w / 2)) * k, dy = -(e.clientY - (f.y + f.h / 2)) * k;
@@ -688,7 +757,7 @@ export class Stage {
         const home = clamp((before - after) / Math.max(before - 0.8, 0.01), 0, 1);
         this.goal.at.x *= 1 - home;
         this.goal.at.z *= 1 - home;
-        this.goal.at.y += (this.model.height * 0.5 - this.goal.at.y) * home;
+        this.goal.at.y += ((this.inspection || this.model).height * 0.5 - this.goal.at.y) * home;
       }
       this.goal.zoom = after;
       this.bound();
@@ -706,7 +775,7 @@ export class Stage {
   }
 
   bound() {
-    const m = this.model;
+    const m = this.inspection || this.model;
     this.viewName = null;
     this.goal.at.x = clamp(this.goal.at.x, -m.width / 2, m.width / 2);
     this.goal.at.y = clamp(this.goal.at.y, 0, m.height);
@@ -734,7 +803,7 @@ export class Stage {
     const idle = this.touched ? smooth(clamp((this.time - this.touched - 6) / 4, 0, 1)) : 1;
     this.sway = (this.sway || 0) + ((this.onPick || this.calm || this.motion.active ? 0 : idle) - (this.sway || 0)) * Math.min(1, dt * 1.5);
     this.turn.rotation.y = look.yaw + Math.sin(this.time * 0.30) * 0.30 * this.sway;
-    this.frameWeapon(dt);
+    if (!this.inspection) this.frameWeapon(dt);
     const d = this.away = this.distance(look.zoom);
     const y = Math.sin(look.pitch) * d, flat = Math.cos(look.pitch) * d;
     this.camera.position.set(look.at.x, look.at.y + y, look.at.z + flat);

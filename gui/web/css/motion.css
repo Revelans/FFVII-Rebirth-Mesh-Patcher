@@ -84,3 +84,7 @@
     right: calc((100vw - var(--panel) + var(--sheet) - 148px) / 2);
   }
 }
+/* The donor gallery replaces the library while fitting a costume. */
+body:has(#sheet:not([hidden]) .graft) #panel { visibility: hidden; }
+body:has(#sheet:not([hidden]) .graft) :is(#motion,#views) { --panel: 0px; }
+body:has(#sheet:not([hidden]) .graft:not(.inspecting)):has(#motion:not([hidden]) #motion-list:not([hidden])) :is(#motion,#views) { --panel: 334px; }

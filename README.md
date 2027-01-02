@@ -180,6 +180,46 @@ edited version, open the backup folder and install the saved mod.
   confirmation lists the outfits being removed. There is no menu undo
   after saving. One outfit must remain. Shared assets stay in the plugin.
 
+**Transplant** (experimental) adds a part or an individual piece from
+another costume to the selected 3D model. It needs a 1.005 target with
+Pose Studio support and one inline level of detail on both meshes.
+
+1. Open the receiving outfit, choose **Transplant**, filter by character
+   and select a donor costume card. Click the donor model to select a
+   whole part. **Single piece** selects just the disconnected piece under
+   the cursor. **Group** combines pieces across materials on one model.
+   **Isolate selection** frames the selection at a larger scale.
+2. Choose **Try on** to add it as a new part. **Highlight** shows the
+   borrowed pieces. To swap parts, expand **Replace an existing part** and
+   choose **Pick part to replace** or **Replace group** on the receiving
+   model. Whole sections are hidden. Partial cuts collapse the selected
+   triangles in the new mesh. **Show original** compares the two.
+3. **Follow body** transfers skin weights by bone name, falling back
+   to matching ancestors. For a rigid accessory choose a joint, click
+   **Place on model**, then click a surface. Fine-tune the position in
+   centimetres, rotation in degrees and uniform scale as a percentage.
+4. Check several poses. Body shapes, seams and material overrides can
+   differ. Cloth simulation does not transfer. Choose **Review & save**
+   to check the receiving costume and save destination. Save one transplant
+   at a time and use the saved copy as the target to add another.
+
+For installed Dresscode sets, close the game and select **Installed set**
+to back up the set and add the variant directly to the game.
+Dresscode copies include the new named variant. Standalone pak copies
+keep their original slot. Install the copy in place of the original.
+The editor copies supported donor-local materials and textures. Keep
+any required shared material packs installed.
+
+**Group selection** is shared by Transplant and the 3D parts editor.
+Click to toggle pieces, or drag with **Box +** and **Box −** to add or
+subtract visible pieces. Alt-drag rotates in box mode. The filter limits
+model picks to one part. **Select from list** supports Shift-click ranges,
+All, Invert and None within a part. **Undo pick** and **Redo pick** track
+selection changes separately from edits. In Edit parts, Hide, Show, Solo
+and Opacity apply to the selection as one edit. Existing material limits
+on saving fades still apply. Picking works on connected pieces, so a box
+touching part of a continuous surface selects that entire piece.
+
 **Pose studio** appears on compatible Cloud, Barret, Tifa, Aerith, Red XIII
 and Yuffie costumes. The choices depend on the model and your installed game.
 

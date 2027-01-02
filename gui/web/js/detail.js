@@ -255,6 +255,12 @@ export class Detail {
         tools.push(button('swap', 'Change slot', () => places(app, m, 'move')));
       }
       if (m.count || m.models.length) tools.push(button('layers', 'Edit parts', () => parts(app, m)));
+      if (!app.stage.none && (m.variants?.length || m.kind === 'costume') && m.models.length) {
+        tools.push(button('plus', 'Transplant', async () => {
+          const { transplant } = await import('./transplant.js');
+          if (app.mod === m) transplant(app, m);
+        }));
+      }
     }
     tools.push(button('folder', 'Files & details', () => inspectMod(app, m)));
     return h('div', { class: 'acts' }, primary, app.state.classic ? tools : h('div', { class: 'tools' }, tools));

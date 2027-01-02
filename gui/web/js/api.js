@@ -86,8 +86,10 @@ function bytesOf(address, signal) {
 // A description followed by raw buffers -- see pack() in preview.py. The view
 // is made straight over the reply, so nothing is copied on its way to the
 // graphics card.
-export async function block(name, args, signal) {
-  const bytes = await bytesOf(`${HOME}${name}${query(args)}`, signal);
+export async function block(name, args, signal, sendBody = false) {
+  const bytes = sendBody ? await fetch(HOME + name, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(args), signal,
+  }).then(answer).then(r => r.arrayBuffer()) : await bytesOf(`${HOME}${name}${query(args)}`, signal);
   const length = new DataView(bytes).getUint32(0, true);
   const info = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 4, length)));
   info.view = (key, Type) => {

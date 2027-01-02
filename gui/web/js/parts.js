@@ -1,3 +1,4 @@
+import { groupPicker } from './group-picker.js';
 import { get } from './api.js';
 import { h, icon, path, plural, swap } from './dom.js';
 import { target, verb } from './batch.js';
@@ -51,7 +52,10 @@ export async function parts(app, mod, base = null) {
   const picker = h('button', { disabled: true, 'aria-pressed': 'false',
     title: 'Click the model to locate a part or piece' }, icon('pick'), 'Pick');
   const hint = h('span', { class: 'pick-hint', role: 'status', hidden: true });
-  const tools = [h('span', { class: 'part-history' }, undo, redo, !app.stage.none && picker, review), hint];
+  const group = h('button', { disabled: true, 'aria-pressed': 'false',
+    title: 'Select several pieces to edit together' }, 'Group');
+  const batch = h('div', { hidden: true });
+  const tools = [h('span', { class: 'part-history' }, undo, redo, !app.stage.none && picker, !app.stage.none && group, review), hint];
   const go = h('button', { class: 'main', disabled: true }, icon('layers'), 'Save edited copy');
   const note = h('p', { role: 'status' });
   const direct = h('input', { type: 'checkbox', checked: !!base?.direct });
@@ -79,7 +83,7 @@ export async function parts(app, mod, base = null) {
   app.sheet.open({
     title: base ? 'Edit ' + base.name : 'Edit parts', about: mod.id,
     text: tools,
-    body: [list], foot: [mode, variantForm, target, destination, go, note],
+    body: [batch, list], foot: [mode, variantForm, target, destination, go, note],
     closed: () => { controller.abort(); app.sheet.preview = null; app.stage.point(-1); paint(true); },
   });
   app.sheet.preview = () => paint(false);
@@ -189,6 +193,7 @@ export async function parts(app, mod, base = null) {
     }
   };
   review.onclick = () => {
+    if (!batch.hidden) group.click();
     reviewing = !reviewing;
     filter();
     app.sheet.body.scrollTop = 0;
@@ -233,7 +238,17 @@ export async function parts(app, mod, base = null) {
       if (result) mark(result.el, result.piece);
       hint.textContent = p.slot + (result ? ' · Piece ' + (result.index + 1) : '');
     };
+    let cluster;
+    const endGroup = () => {
+      cluster?.dispose();
+      cluster = null;
+      group.setAttribute('aria-pressed', 'false');
+      batch.hidden = true;
+      list.hidden = false;
+      swap(batch);
+    };
     const toggle = (on) => {
+      endGroup();
       clear();
       stage.setPicker(on ? pick : null);
       picker.setAttribute('aria-pressed', String(on));
@@ -241,7 +256,87 @@ export async function parts(app, mod, base = null) {
       hint.textContent = 'Click a part or piece. Drag to rotate. Esc to stop.';
     };
     picker.disabled = false;
-    picker.onclick = () => toggle(!stage.onPick);
+    picker.onclick = () => toggle(!!cluster || !stage.onPick);
+    group.disabled = false;
+    group.onclick = () => {
+      if (saving) return;
+      if (cluster) { toggle(false); return; }
+      const m = models.find(live);
+      if (!m?.split || m.issue) return app.toast('Preview an editable outfit with separate pieces first.', true);
+      if (reviewing) review.click();
+      toggle(false);
+      group.setAttribute('aria-pressed', 'true');
+      list.hidden = true;
+      batch.hidden = false;
+      const opacity = h('input', { type: 'range', min: 0, max: 100, value: 100, 'aria-label': 'Selection opacity' });
+      const number = percentage(opacity);
+      number.value = opacity.value;
+      const show = h('button', { class: 'soft', onclick: () => apply('show') }, 'Show');
+      const hide = h('button', { class: 'soft', onclick: () => apply('hide') }, 'Hide');
+      const solo = h('button', { class: 'soft', onclick: () => apply('solo'),
+        title: 'Hide everything else on this model. Undo restores it.' }, 'Solo');
+      const highlight = h('button', { class: 'link', onclick: () => {
+        stage.markGroup(stage.marked.length ? [] : cluster.items);
+        highlight.textContent = stage.marked.length ? 'Hide highlight' : 'Highlight';
+      } }, 'Hide highlight');
+      const apply = action => {
+        if (!live(m) || !cluster?.items.size || saving) return;
+        stage.markGroup([]);
+        highlight.textContent = 'Highlight';
+        const value = opacity.valueAsNumber;
+        const hiding = action === 'hide' || (action === 'fade' && !value);
+        m.parts.forEach((p, i) => {
+          const selected = cluster.items.get(i);
+          if (selected === undefined) {
+            if (action === 'solo') { p.off = true; p.repaint(); }
+            return;
+          }
+          if (selected === null) {
+            p.off = hiding;
+            if (!hiding) { p.hidden = new Set(); p.cut = null; }
+            if (action === 'fade' && value) p.setOpacity(value);
+          } else {
+            const groups = p.split.groups;
+            const hidden = p.off ? new Set(groups.keys()) : new Set(p.hidden);
+            p.fades = new Map(p.fades);
+            groups.forEach((g, k) => {
+              if (!selected.has(g)) {
+                if (action === 'solo') hidden.add(k);
+                return;
+              }
+              if (hiding) hidden.add(k);
+              else hidden.delete(k);
+              if (action === 'fade' && value) {
+                if (value === 100) p.fades.delete(g);
+                else p.fades.set(g, value);
+              }
+            });
+            p.off = hidden.size === groups.length;
+            p.hidden = p.off ? new Set() : hidden;
+            p.cut = p.hidden.size ? [...p.hidden].map(k => groups[k]) : null;
+          }
+          p.repaint();
+        });
+        edit(action === 'fade' ? opacity : null);
+      };
+      opacity.oninput = () => { number.value = opacity.value; apply('fade'); };
+      cluster = groupPicker(stage, stage.model, m.parts, async i => {
+        const p = m.parts[i];
+        if (!p.split) await p.discover();
+        return p.split?.groups;
+      }, (items, pending) => {
+        for (const control of [show, hide, solo, opacity, number, highlight]) control.disabled = pending || !items.size;
+        stage.markGroup(items);
+        highlight.textContent = 'Hide highlight';
+      });
+      swap(batch, cluster.panel, h('div', { class: 'group-actions' }, hide, show, solo),
+        h('div', { class: 'part-opacity' }, 'Opacity', opacity, number, '%'),
+        h('div', { class: 'piece-bar' }, highlight, h('button', { class: 'link', onclick: () => toggle(false) }, 'Done selecting')));
+      app.sheet.body.scrollTop = 0;
+      cluster.render();
+      stage.setPicker(cluster.pick);
+    };
+    app.sheet.preview = () => { if (cluster) toggle(false); paint(false); };
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && stage.onPick && !document.querySelector('dialog[open]')) {
         e.stopPropagation();
@@ -395,8 +490,9 @@ export async function parts(app, mod, base = null) {
   current = snapshot();
   initializeMode();
   const lock = (value) => {
+    if (value && app.stage.onPick) (batch.hidden ? picker : group).click();
     saving = value;
-    if (value && app.stage.onPick) picker.click();
+    group.disabled = value;
     target.disabled = direct.disabled = value;
     list.inert = mode.inert = variantForm.inert = value;
     update();
@@ -594,6 +690,7 @@ function partRow(app, mod, model, p, i, live, edit, signal) {
       if (q !== p) q.refresh?.();
     }
   };
+  p.setOpacity = setOpacity;
   p.restore = (off) => {
     Object.assign(p, { off, hidden: new Set(), cut: null, fades: new Map(p.saved) });
     setOpacity(p.base);
@@ -626,6 +723,7 @@ function partRow(app, mod, model, p, i, live, edit, signal) {
     }
   };
   const discover = () => pending ||= loadPieces().finally(() => { pending = null; });
+  p.discover = discover;
   find.onclick = async () => {
     await discover();
     if (!signal.aborted && !panel.hidden) panel.scrollIntoView({ block: 'nearest' });
