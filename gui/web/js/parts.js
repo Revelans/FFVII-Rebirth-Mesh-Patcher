@@ -48,7 +48,10 @@ export async function parts(app, mod, base = null) {
   const undo = h('button', { disabled: true, title: 'Undo (Ctrl+Z)' }, icon('undo'), 'Undo');
   const redo = h('button', { disabled: true, title: 'Redo (Ctrl+Y)' }, icon('undo'), 'Redo');
   const review = h('button', { disabled: true, 'aria-pressed': 'false' }, 'Edited (0)');
-  const tools = h('span', { class: 'part-history' }, undo, redo, review);
+  const picker = h('button', { disabled: true, 'aria-pressed': 'false',
+    title: 'Click the model to locate a part or piece' }, icon('pick'), 'Pick');
+  const hint = h('span', { class: 'pick-hint', role: 'status', hidden: true });
+  const tools = [h('span', { class: 'part-history' }, undo, redo, !app.stage.none && picker, review), hint];
   const go = h('button', { class: 'main', disabled: true }, icon('layers'), 'Save edited copy');
   const note = h('p', { role: 'status' });
   const direct = h('input', { type: 'checkbox', checked: !!base?.direct });
@@ -191,6 +194,62 @@ export async function parts(app, mod, base = null) {
     app.sheet.body.scrollTop = 0;
     update();
   };
+  if (!app.stage.none && models.some((m) => !m.issue)) {
+    const stage = app.stage;
+    let sequence = 0, marked;
+    const clear = () => {
+      sequence++;
+      marked?.classList.remove('picked');
+      stage.point(-1);
+    };
+    const pick = async (hit) => {
+      if (saving) return;
+      clear();
+      const m = models.find(live);
+      if (!m || m.issue) {
+        hint.textContent = 'Preview an editable outfit first.';
+        return;
+      }
+      if (!hit) {
+        hint.textContent = 'Click a visible part of the outfit. Drag to rotate.';
+        return;
+      }
+      if (reviewing) review.click();
+      m.section.open = true;
+      const p = m.parts[hit.index], ticket = sequence;
+      const mark = (el, piece) => {
+        marked?.classList.remove('picked');
+        marked = el;
+        marked.classList.add('picked');
+        marked.scrollIntoView({ block: 'center' });
+        stage.point(hit.index, piece);
+      };
+      p.expand();
+      mark(p.row);
+      hint.textContent = 'Finding pieces…';
+      const currentPick = () => ticket === sequence && live(m) && !signal.aborted;
+      const result = await p.locate(hit, currentPick);
+      if (!currentPick()) return;
+      if (result) mark(result.el, result.piece);
+      hint.textContent = p.slot + (result ? ' · Piece ' + (result.index + 1) : '');
+    };
+    const toggle = (on) => {
+      clear();
+      stage.setPicker(on ? pick : null);
+      picker.setAttribute('aria-pressed', String(on));
+      hint.hidden = !on;
+      hint.textContent = 'Click a part or piece. Drag to rotate. Esc to stop.';
+    };
+    picker.disabled = false;
+    picker.onclick = () => toggle(!stage.onPick);
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && stage.onPick && !document.querySelector('dialog[open]')) {
+        e.stopPropagation();
+        toggle(false);
+      }
+    }, { signal, capture: true });
+    signal.addEventListener('abort', () => toggle(false));
+  }
   const overwriteTarget = (changed = changes()) => {
     if (adding) return null;
     if (base) return { ...mod.variants[base.row], ...base };
@@ -337,6 +396,7 @@ export async function parts(app, mod, base = null) {
   initializeMode();
   const lock = (value) => {
     saving = value;
+    if (value && app.stage.onPick) picker.click();
     target.disabled = direct.disabled = value;
     list.inert = mode.inert = variantForm.inert = value;
     update();
@@ -548,7 +608,8 @@ function partRow(app, mod, model, p, i, live, edit, signal) {
     change(slider);
     if (wasOff !== p.off) draw();
   };
-  find.onclick = async () => {
+  let pending;
+  const loadPieces = async () => {
     find.disabled = true;
     swap(pieces, 'Looking for separate pieces…');
     try {
@@ -558,12 +619,34 @@ function partRow(app, mod, model, p, i, live, edit, signal) {
       find.hidden = true;
       if (p.split.groups.length < 2) swap(pieces, 'This part has no separate pieces.');
       else { show(); draw(); }
-      if (!panel.hidden) panel.scrollIntoView({ block: 'nearest' });
     } catch (e) {
       if (signal.aborted) return;
       find.disabled = false;
       swap(pieces, e.message);
     }
+  };
+  const discover = () => pending ||= loadPieces().finally(() => { pending = null; });
+  find.onclick = async () => {
+    await discover();
+    if (!signal.aborted && !panel.hidden) panel.scrollIntoView({ block: 'nearest' });
+  };
+  p.expand = () => {
+    panel.hidden = false;
+    expand.setAttribute('aria-expanded', 'true');
+  };
+  p.locate = async ({ piece, triangle }, currentPick) => {
+    if (!p.split && model.split) await discover();
+    if (!currentPick() || !p.split || p.split.groups.length < 2) return;
+    const index = piece ? p.split.groups.indexOf(piece) : p.split.groups.findIndex(({ runs }) => {
+      for (let j = 0; j < runs.length; j += 2) {
+        if (triangle >= runs[j] && triangle < runs[j + 1]) return true;
+      }
+      return false;
+    });
+    if (index < 0) return;
+    start = index - index % pageSize;
+    draw();
+    return { index, piece: p.split.groups[index], el: pieces.querySelectorAll('.piece-row')[index - start] };
   };
   p.restore(p.disabled);
   swap(panel, (canPreview || p.mask) && h('div', { class: 'part-opacity' },

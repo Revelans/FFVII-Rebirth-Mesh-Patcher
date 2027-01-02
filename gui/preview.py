@@ -919,11 +919,15 @@ def model(world, pid, posed=True, motion=False):
             matrices, marks, bind, relaxed = stance
             if motion and posed:
                 code, loops = playback.available(game(), pkg.names)
-            move = pose.life(names, parents, poses)
-            for k in range(joints.shape[1]):
-                alive[:, :3] += np.round(
-                    move[joints[:, k]] * weights[:, k, None] * 255
-                ).clip(0, 255).astype(np.uint8)
+            if motion:
+                move = pose.life(names, parents, poses)
+                # Round once after blending. Summing rounded bytes can wrap
+                # a fully weighted vertex from 256 to zero.
+                life = np.zeros((n, 2), np.float32)
+                for k in range(joints.shape[1]):
+                    life += move[joints[:, k]] * weights[:, k, None]
+                pose.steady_details(pos, index, life[:, 1])
+                alive[:, :2] = np.rint(life * 255).clip(0, 255)
             if loops:
                 bounds, _ = pose.skin(pos.astype(np.float32), (), joints, weights, matrices)
             elif posed:

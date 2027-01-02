@@ -50,6 +50,7 @@ svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-widt
 /* --- the stage ----------------------------------------------------------- */
 
 #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+#stage.picking { cursor: crosshair; }
 #stage.held { cursor: grabbing; }
 #scrim {
   position: fixed; inset: 0; pointer-events: none;
@@ -439,7 +440,9 @@ svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-widt
 .part-variant select, .part-mode ~ select { width: 100%; }
 .part-mode ~ select { margin-bottom: 8px; }
 .part-variant .field input { padding: 8px 10px; }
-.part-history { display: flex; align-items: center; gap: 5px; }
+.pick-hint { display: block; margin-top: 5px; color: var(--mako); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.part-row.picked > .part, .piece-row.picked { background: rgba(var(--stream), .18); box-shadow: inset 3px 0 var(--mako); }
+.part-history { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
 .part-history button {
   display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 3px 8px;
   border-radius: 8px; font-size: 12px; color: var(--mako); background: var(--well-2);

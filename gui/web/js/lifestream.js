@@ -197,7 +197,7 @@ export class Lifestream {
           gl_FragColor = vec4(c, 1.0);
         }`,
     }));
-    const glow = new THREE.Mesh(cloth, new THREE.ShaderMaterial({
+    const glow = this.glow = new THREE.Mesh(cloth, new THREE.ShaderMaterial({
       ...additive, depthTest: false, uniforms: { ...u, uBlur: { value: 0.020 } },
       vertexShader: THREAD,
       fragmentShader: `varying float vSide, vLight; varying vec3 vTint; uniform float uStir; ${FADE}
@@ -219,6 +219,11 @@ export class Lifestream {
     }));
     this.front.add(fine, this.sparks(threads, roll));
     this.front.children.forEach((o, i) => { o.frustumCulled = false; o.renderOrder = -2 + i; });
+  }
+
+  setCurrents(visible) {
+    // The glow also feeds the water reflection. Keep the sky in both views.
+    this.glow.visible = this.front.visible = visible;
   }
 
   // Most ride on a thread. A few large ones are far out of focus, and drift by

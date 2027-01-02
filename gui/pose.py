@@ -306,21 +306,19 @@ def _curl(hand, hinge_local, degrees):
 
 def life(names, parents, poses):
     """
-    How each bone moves on its own, as (bones, 3) values from 0 to 1:
+    How each bone moves on its own, as (bones, 2) values from 0 to 1:
 
         0  drift   hair and cloth, growing along the chain
         1  rise    lifted by a breath: the upper body and all it carries
-        2  swell   pushed outward by a breath: the chest itself
     """
     n = len(names)
-    out = np.zeros((n, 3), dtype=np.float32)
+    out = np.zeros((n, 2), dtype=np.float32)
     length = np.zeros(n)
     chest = {"C_Spine_c": 0.5, "C_Spine_d": 1.0}
     for i, name in enumerate(names):
         p = parents[i]
-        up = out[p] if 0 <= p < i else np.zeros(3)
+        up = out[p] if 0 <= p < i else np.zeros(2)
         out[i, 1] = max(up[1], chest.get(name, 0.0))
-        out[i, 2] = chest.get(name, 0.0)
         if LOOSE.search(name):
             step = float(np.linalg.norm(poses[i, 4:7]))
             length[i] = (length[p] if 0 <= p < i else 0.0) + (
@@ -330,6 +328,33 @@ def life(names, parents, poses):
             out[i, 0] = up[0]
             length[i] = length[p]
     return out
+
+
+def steady_details(pos, index, rise):
+    """Give each small disconnected detail one breathing weight. Coordinates in cm."""
+    # Merge triangle corners into islands. Link roots only toward lower IDs,
+    # compressing paths between passes so long strips converge quickly.
+    roots = np.arange(len(pos), dtype=np.int32)
+    while True:
+        corners = roots[index].reshape(-1, 3)
+        mixed = (corners[:, 0] != corners[:, 1]) | (corners[:, 0] != corners[:, 2])
+        if not mixed.any():
+            break
+        corners = corners[mixed]
+        np.minimum.at(roots, corners, corners.min(axis=1, keepdims=True))
+        while not np.array_equal(roots, roots[roots]):
+            roots = roots[roots]
+    # Leave large surfaces free to bend with the torso.
+    small = np.ones(len(pos), dtype=bool)
+    for axis in pos.T:
+        low, high = axis.copy(), axis.copy()
+        np.minimum.at(low, roots, axis)
+        np.maximum.at(high, roots, axis)
+        small &= high - low <= 4.0
+    count = np.bincount(roots, minlength=len(pos))
+    selected = small[roots] & (count[roots] > 1)
+    ids = roots[selected]
+    rise[selected] = np.bincount(roots, weights=rise)[ids] / count[ids]
 
 
 def skin(positions, directions, joints, weights, matrices):

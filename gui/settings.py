@@ -31,7 +31,7 @@ FROZEN = bool(getattr(sys, "frozen", False))
 LICENCES = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                         "licenses.txt")
 
-STAGE_EFFECTS = ("currents", "water", "lighting", "shadows", "contact")
+STAGE_EFFECTS = ("currents", "background_currents", "particles", "water", "lighting", "shadows", "contact")
 
 DEFAULTS = dict(
     game_dir="",            # "" means: find it

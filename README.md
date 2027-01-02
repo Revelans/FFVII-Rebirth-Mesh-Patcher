@@ -86,7 +86,8 @@ stage with your effects settings intact.
 
 To keep 3D previews with fewer effects, open **Settings → Stage**. Use
 **Fewer effects** or turn off individual effects such as **Model shadows**
-and **Ground shadow**.
+and **Ground shadow**. You can switch **Ring currents**, **Background currents**
+and **Airborne particles** on or off independently.
 
 | To do this | Use |
 |---|---|
@@ -147,6 +148,10 @@ edited version, open the backup folder and install the saved mod.
   Parts sharing a mask fade together. For individual pieces, the editor
   paints their UV triangles and stores the slider settings with the mask.
   Pieces using the same texture pixels can affect each other in game.
+- In the 3D preview, choose **Edit parts → Pick** and click the model.
+  The editor opens the matching part and jumps to the piece's page when
+  available. Drag to rotate, scroll to zoom and press **Esc** to stop picking.
+  To reach a covered piece, hide the outer layer first.
 - **Find separate pieces** looks for disconnected geometry within a
   single section on models with one inline level of detail. Hover to
   highlight a piece or use **Solo** to isolate it within that part.
@@ -219,7 +224,8 @@ empty to apply it to all outfits. **Keep add-ons as files** leaves optional
 paks separate. If a complete conversion record is available, **Restore original
 menu** rebuilds that menu. Turn it off to edit the new listing.
 
-- **Looking around:** drag to turn the model, scroll to zoom. The arrow keys go
+- **Looking around:** drag up to look from below, drag sideways to turn,
+  right-drag to pan and scroll to zoom. The arrow keys go
   through the list, `[` and `]` through the models of one mod, and `F5` looks
   for mods again.
 - **Coming from the command line?** Settings → **Used an earlier version?** Point

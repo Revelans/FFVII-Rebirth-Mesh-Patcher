@@ -210,14 +210,13 @@ export class Stage {
 
   effects() {
     const { options, quality, model } = this;
+    this.stream.setCurrents(!!options.background_currents);
     const u = this.floor.material.uniforms;
-    this.currents.visible = !!options.currents && quality > 0;
-    this.motes.visible = !this.calm;
+    this.motes.visible = !!options.particles;
     this.bloom.enabled = !this.calm && quality > 0;
     u.uWater.value = !!options.water && quality > 0;
     u.uContact.value = !!options.contact && !!model?.info.person;
-    this.mirror.visible = !!options.water && quality > 1;
-    if (this.mirror.visible && model) {
+    if (options.water && quality > 1 && model) {
       this.reflect(model, this.mirror);
       if (model.weapon) this.reflect(model.weapon, model.twin);
     }
@@ -561,6 +560,54 @@ export class Stage {
     return rig ? this.distance(1) / this.distance(1, rig.width, 1) : 1;
   }
 
+  setPicker(handler) {
+    this.onPick = handler;
+    this.canvas.classList.toggle('picking', !!handler);
+    if (handler && this.model) {
+      // Hold the exact viewing angle while aiming at small details.
+      this.spin = this.sway = 0;
+      this.look.yaw = this.goal.yaw = this.turn.rotation.y;
+    }
+  }
+
+  pickPart(x, y) {
+    const model = this.model;
+    if (!model?.pickable) return null;
+    const rect = this.canvas.getBoundingClientRect();
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera({ x: 2 * (x - rect.left) / rect.width - 1,
+      y: 1 - 2 * (y - rect.top) / rect.height }, this.camera);
+    // Raycast the displayed pose without requesting discarded normals or UVs.
+    const geometry = new THREE.BufferGeometry();
+    const { position, skinIndex, skinWeight } = model.attributes;
+    geometry.attributes = { position, skinIndex, skinWeight };
+    geometry.boundingSphere = model.sphere;
+    let nearest = null;
+    const test = (mesh, index, piece) => {
+      if (!mesh.visible) return;
+      const proxy = mesh.clone(false);
+      geometry.index = mesh.geometry.index;
+      geometry.drawRange = mesh.geometry.drawRange;
+      proxy.geometry = geometry;
+      const hits = [];
+      proxy.raycast(ray, hits);
+      for (const hit of hits) {
+        if (!nearest || hit.distance < nearest.distance) {
+          // Edited sections use a local index. Untouched sections share the
+          // model index. Faded pieces have a separate, compact draw.
+          nearest = { index, piece, triangle: hit.faceIndex - geometry.drawRange.start / 3,
+            distance: hit.distance };
+        }
+      }
+    };
+    model.meshes.forEach((mesh, i) => {
+      if (!mesh.visible) return;
+      test(mesh, i);
+      for (const [piece, child] of mesh.fades || []) test(child, i, piece);
+    });
+    return nearest;
+  }
+
   controls() {
     const c = this.canvas;
     let held = null;
@@ -568,24 +615,27 @@ export class Stage {
       if (!this.model) return;
       c.setPointerCapture(e.pointerId);
       held = { id: e.pointerId, x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey };
+      if (this.onPick && !held.pan && e.button === 0) held.pick = this.onPick;
       this.spin = 0;
       this.touched = this.time;
       c.classList.add('held');
     });
     c.addEventListener('pointermove', (e) => {
-      if (!held) return;
+      if (!held || e.pointerId !== held.id) return;
       const dx = e.clientX - held.x, dy = e.clientY - held.y;
+      if (held.pick && Math.hypot(dx, dy) < 5) return;
+      held.pick = null;
       held.x = e.clientX; held.y = e.clientY;
       if (held.pan) {
         const k = this.metres();
         this.goal.at.x -= dx * k;
-        this.goal.at.y += dy * k;
+        this.shiftVertical(dy * k);
         this.bound();
         this.onView?.('');
       } else {
         this.goal.yaw += dx * 0.0085;
-        this.spin = dx * 0.0085;
-        this.goal.pitch = clamp(this.goal.pitch + dy * 0.004, -0.28, 0.95);
+        this.spin = this.onPick ? 0 : dx * 0.0085;
+        this.goal.pitch = clamp(this.goal.pitch + dy * 0.004, -THREE.MathUtils.degToRad(70), 0.95);
       }
       this.touched = this.time;
     });
@@ -594,10 +644,19 @@ export class Stage {
       held = null;
       c.classList.remove('held');
     };
-    c.addEventListener('pointerup', this.drop);
+    c.addEventListener('pointerup', (e) => {
+      if (held?.id !== e.pointerId) return;
+      const pick = held.pick;
+      this.drop();
+      if (pick && pick === this.onPick) pick(this.pickPart(e.clientX, e.clientY));
+    });
     c.addEventListener('pointercancel', this.drop);
     c.addEventListener('contextmenu', (e) => e.preventDefault());
-    c.addEventListener('dblclick', () => { this.goal.yaw = Math.round(this.goal.yaw / (Math.PI * 2)) * Math.PI * 2; this.view('full'); });
+    c.addEventListener('dblclick', () => {
+      if (this.onPick) return;
+      this.goal.yaw = Math.round(this.goal.yaw / (Math.PI * 2)) * Math.PI * 2;
+      this.view('full');
+    });
     // Zoom towards the pointer, so the wheel alone gets you to any detail.
     c.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -610,10 +669,11 @@ export class Stage {
       const dx = (e.clientX - (f.x + f.w / 2)) * k, dy = -(e.clientY - (f.y + f.h / 2)) * k;
       const pull = after > before ? 1 - before / after : 0;
       this.goal.at.x += dx * pull;
-      this.goal.at.y += dy * pull;
+      this.shiftVertical(dy * pull);
       if (after < before) {                       // and back out to the middle
         const home = clamp((before - after) / Math.max(before - 0.8, 0.01), 0, 1);
         this.goal.at.x *= 1 - home;
+        this.goal.at.z *= 1 - home;
         this.goal.at.y += (this.model.height * 0.5 - this.goal.at.y) * home;
       }
       this.goal.zoom = after;
@@ -623,11 +683,20 @@ export class Stage {
     }, { passive: false });
   }
 
+  // Pan and zoom along screen up, which points mostly into the scene
+  // when looking at a detail from underneath.
+  shiftVertical(amount) {
+    const { at, pitch } = this.goal;
+    at.y += amount * Math.cos(pitch);
+    at.z -= amount * Math.sin(pitch);
+  }
+
   bound() {
     const m = this.model;
     this.viewName = null;
     this.goal.at.x = clamp(this.goal.at.x, -m.width / 2, m.width / 2);
     this.goal.at.y = clamp(this.goal.at.y, 0, m.height);
+    this.goal.at.z = clamp(this.goal.at.z, -m.width / 2, m.width / 2);
   }
 
   // How many metres one pixel covers at the model.
@@ -649,13 +718,18 @@ export class Stage {
     look.at.lerp(goal.at, ease);
     // Left alone, the model turns a little from side to side.
     const idle = this.touched ? smooth(clamp((this.time - this.touched - 6) / 4, 0, 1)) : 1;
-    this.sway = (this.sway || 0) + ((this.calm || this.motion.active ? 0 : idle) - (this.sway || 0)) * Math.min(1, dt * 1.5);
+    this.sway = (this.sway || 0) + ((this.onPick || this.calm || this.motion.active ? 0 : idle) - (this.sway || 0)) * Math.min(1, dt * 1.5);
     this.turn.rotation.y = look.yaw + Math.sin(this.time * 0.30) * 0.30 * this.sway;
     this.frameWeapon(dt);
     const d = this.away = this.distance(look.zoom);
     const y = Math.sin(look.pitch) * d, flat = Math.cos(look.pitch) * d;
-    this.camera.position.set(look.at.x, Math.max(0.04, look.at.y + y), look.at.z + flat);
+    this.camera.position.set(look.at.x, look.at.y + y, look.at.z + flat);
     this.camera.lookAt(look.at);
+    // Below the water the mirrored costume would obscure the real one.
+    const above = this.camera.position.y > this.camera.near;
+    this.floor.visible = above;
+    this.mirror.visible = above && !!this.options.water && this.quality > 1;
+    this.currents.visible = above && !!this.options.currents && this.quality > 0;
   }
 
   // --- effects --------------------------------------------------------------

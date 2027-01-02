@@ -23,6 +23,7 @@ export const swap = (el, ...kids) => {
 };
 
 const PATHS = {
+  pick: 'M12 2v5m0 10v5M2 12h5m10 0h5M12 4a8 8 0 1 0 .01 0M12 11v2',
   pose: 'M12 2a2 2 0 1 0 .01 0M4 8l8 2 8-2M12 10v4m-5 7 5-7 5 7',
   walk: 'M14 2a2 2 0 1 0 .01 0M5 13l3-4 5-1 3 4 4 1M13 8l-2 6 5 3 1 5M10 16l-2 4-4 1',
   down: 'M6 9l6 6 6-6',

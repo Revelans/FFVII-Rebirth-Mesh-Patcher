@@ -111,7 +111,10 @@ export class Model {
     let left = all.length;
     for (const a of all) {
       a.onUpload(() => {
-        a.array = null;
+        // Only the live costume needs CPU data for raycasting a posed model.
+        if (this.pickable && a === this.index) a.array = this.triangles;
+        else if (this.pickable && [at.position, at.skinIndex, at.skinWeight].includes(a)) a.array = a.array.slice();
+        else a.array = null;
         left -= 1;
         if (!left) release(buffer);
       });
@@ -220,9 +223,10 @@ export class Model {
 export async function load(id, pid, { largest = 2048, shared, signal, take, motion = false } = {}) {
   const info = await block('model', motion ? { id, pid, motion: 1 } : { id, pid }, signal);
   const model = new Model(info, shared);
-  // The upload buffer is transferred away. Keep only the triangle indices
-  // for picking pieces on editable mods in the live viewer.
-  if (motion && id && info.editable) model.triangles = model.index.array.slice();
+  if (motion && id) {
+    model.pickable = true;
+    model.triangles = model.index.array.slice();
+  }
   model.id = id;
   model.pid = pid;
   try {

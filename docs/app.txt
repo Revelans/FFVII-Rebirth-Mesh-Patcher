@@ -36,8 +36,10 @@ and click "Restore". If you opened a folder, reopen it first.
 
 More options
 
-In Edit parts, choose Adjust to find smaller pieces. Drag the slider
-or type a percentage. Use Undo or review your changes with Edited.
+In Edit parts, choose Pick and click the 3D model to jump to a piece.
+Drag up to look from below. Right-drag to pan and scroll to zoom.
+Press Esc to stop picking. In Classic mode, use Adjust to find pieces.
+Drag the slider or type a percentage. Use Undo or review changes with Edited.
 Tick Update installed mod to apply edits directly and keep a backup.
 "Saves with outfit" writes the fade into the mod. If the editor creates a
 new material, check the result in game. This feature is experimental.

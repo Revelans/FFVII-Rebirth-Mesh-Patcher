@@ -55,7 +55,7 @@ const NOISE = /* glsl */`
 
 const MOVE_HEAD = /* glsl */`
   #include <common>
-  attribute vec4 alive;            // drift, rise, swell -- see pose.py -- and shade
+  attribute vec4 alive;            // drift, rise, reserved, shade
   uniform float uTime, uLife;
   varying float vBeyondPool;
   varying vec3 vPlace;
@@ -68,9 +68,6 @@ const MOVE_HEAD = /* glsl */`
 const MOVE = /* glsl */`
   #include <begin_vertex>
   {
-    float breath = 0.5 + 0.5 * sin(uTime * 1.32);
-    transformed.y += alive.y * breath * 0.0042 * uLife;
-    transformed += normal * alive.z * breath * 0.0026 * uLife;
     float drift = alive.x * alive.x * uLife;
     float phase = position.y * 2.3 + position.x * 1.7;
     transformed.x += drift * 0.015 * sin(uTime * 0.92 + phase);
@@ -79,6 +76,10 @@ const MOVE = /* glsl */`
 
 const AFTER_SKIN = /* glsl */`
   #include <skinning_vertex>
+  // Carry clothing and jewellery with the torso in model space. Offsetting
+  // along surface normals inflates every bead and separates hard edges.
+  float breath = 0.5 + 0.5 * sin(uTime * 1.32);
+  transformed.yz += vec2(0.0042, 0.0026) * alive.y * breath * uLife;
   vPlace = transformed;
   vShade = alive.w;
   vBeyondPool = -1.0;
