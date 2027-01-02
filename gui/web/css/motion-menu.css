@@ -34,6 +34,7 @@
   padding: 0 9px;
   transition: background .16s, color .16s;
 }
+#motion-list [role=tablist]:has(#tab-attacks) [role=tab] { padding-inline: 4px; }
 #motion-list [role=tab][aria-selected=true] {
   color: #09232a;
   background: linear-gradient(155deg, #b7f0e4, #71cbbf);

@@ -529,26 +529,40 @@ export class Stage {
     if (!m || this.viewName !== 'full') return;
     const { w, h } = this.frame, { yaw, pitch } = this.look;
     let fit = 1;
-    if (weapon?.group.visible && !weapon.skeleton) {
-      if (this.motion.blend < 1) return;
-      const { low, high } = weapon;
+    const reach = this.motion.clip?.reach;
+    const armed = weapon?.group.visible && !weapon.skeleton;
+    const last = this.fitView;
+    const sameView = last && last.move === move && last.w === w && last.h === h &&
+      last.armed === armed && Math.abs(last.yaw - yaw) + Math.abs(last.pitch - pitch) < 0.01;
+    if (reach && sameView && last.base === this.distance(1, m.width, 1)) {
+      fit = last.fit;
+    } else if (reach || armed) {
+      if (!reach && this.motion.blend < 1) return;
       const point = new THREE.Vector3();
       const tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), pitch);
       const scale = this.size.h / Math.tan(THREE.MathUtils.degToRad(FOV / 2));
       const base = this.distance(1, m.width, 1);
-      for (let i = 0; i < 8; i++) {
-        point.set(i & 1 ? high.x : low.x, i & 2 ? high.y : low.y, i & 4 ? high.z : low.z)
-          .applyMatrix4(weapon.group.matrix).add(m.group.position)
-          .applyQuaternion(this.turn.quaternion).sub(this.goal.at).applyQuaternion(tilt);
-        const extent = Math.max(Math.abs(point.x) / w, Math.abs(point.y) / h);
+      const include = (margin) => {
+        point.add(m.group.position).applyQuaternion(this.turn.quaternion).sub(this.goal.at).applyQuaternion(tilt);
+        const extent = Math.max((Math.abs(point.x) + margin) / w, (Math.abs(point.y) + margin) / h);
         fit = Math.max(fit, (point.z + extent * scale * 1.03) / base);
+      };
+      if (reach) for (const joint of reach.points) {
+        point.copy(joint);
+        include(0.14);
       }
-      const last = this.fitView;
-      if (last && last.move === move && last.w === w && last.h === h &&
-          Math.abs(last.yaw - yaw) + Math.abs(last.pitch - pitch) < 0.01) {
-        fit = Math.max(fit, last.fit);
+      if (armed) {
+        const { low, high } = weapon;
+        for (const matrix of reach?.sockets || [weapon.group.matrix]) {
+          for (let i = 0; i < 8; i++) {
+            point.set(i & 1 ? high.x : low.x, i & 2 ? high.y : low.y, i & 4 ? high.z : low.z)
+              .applyMatrix4(matrix);
+            include(0);
+          }
+        }
       }
-      this.fitView = { move, w, h, yaw, pitch, fit };
+      if (!reach && sameView) fit = Math.max(fit, last.fit);
+      this.fitView = { move, w, h, yaw, pitch, armed, base, fit };
     } else this.fitView = null;
     this.weaponFit += (fit - this.weaponFit) * (this.calm ? 1 : 1 - Math.exp(-dt * 10));
   }

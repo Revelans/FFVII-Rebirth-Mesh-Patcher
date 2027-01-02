@@ -185,6 +185,9 @@ and Yuffie costumes. The choices depend on the model and your installed game.
 
 - **Poses** lets you try stills. **Animations** plays loops at 0.25× to 2×
   speed. Use the sparkle button for a random choice in the current tab.
+- **Attacks** plays character-specific strikes and special moves from your
+  installed game. Full view leaves room for the swing. The preview shows
+  the motion and weapon without enemies, projectiles or spell effects.
 - **Drag the slider** to pause. Switch outfits to compare the same moment
   or click the pin to keep it under **Poses → My poses** for that character
   until you close the app. Select a pinned pose and click the pin again to
@@ -193,7 +196,7 @@ and Yuffie costumes. The choices depend on the model and your installed game.
   **Close-up** and try expressions while your pose or animation stays active.
   The curved arrow resets the body and face to **Relaxed** and **Neutral**.
 
-**Battle** and **Magic** previews show the
+**Battle**, **Attacks** and **Magic** previews show the
 character's default weapon when available. The sword button toggles weapons
 for all battle previews together. Outside combat, Tifa's gloves, Barret's
 gun arm and Red XIII's collar each have a separate setting. These choices

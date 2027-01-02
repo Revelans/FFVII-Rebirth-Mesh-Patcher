@@ -80,6 +80,40 @@ SKIP_LOOPS = {
     "PC0004": {"listen", "stroll"},  # identical to shop and walk
     "PC0005": {"treasure"},          # hands reset on the last frame
 }
+# Standalone attacks only. Many Battle00 clips are partial combos, additive
+# overlays or leaps intended for a moving battle camera.
+ATTACKS = {
+    "PC0000": {
+        "NAttack01_0": "Opening slash", "NAttack03_0": "High slash",
+        "NAttack04_0": "Wide sweep", "NAttack06_0": "Heavy strike",
+        "AtkBurst02_0": "Blade rush", "AtkLimit01_0": "Limit break",
+    },
+    "PC0001": {
+        "SAttack01_0": "Overcharge", "SAttack02_0": "Quick charge",
+        "AtkBurst01_0": "Power shot", "AtkBurst03_0": "Gun burst",
+        "AtkBurst08_0": "Heavy fire", "AtkLimit01_0": "Limit break",
+    },
+    "PC0002": {
+        "NAttack02_0": "Punch combo", "NAttack03_0": "High kick",
+        "SAttack01_0": "Uppercut", "SAttack02_0": "Rapid strikes",
+        "AtkBurst01_0": "Heavy blow", "AtkBurst06_0": "Power punch",
+    },
+    "PC0003": {
+        "NAttack01_0": "Staff strike", "NAttack02_0": "Staff sweep",
+        "NAttack03_0": "Staff swing", "NAttack05_0": "Finisher",
+        "AtkBurst02_0": "Arcane burst", "AtkBurst03_0": "Staff flourish",
+    },
+    "PC0004": {
+        "NAttack01_0": "Claw strike", "NAttack02_0": "Low sweep",
+        "NAttack04_0": "Spinning strike", "SAttack02_0": "Low stance",
+        "AtkBurst05_0": "Pounce", "AtkBurst07_0": "Rising slash",
+    },
+    "PC0005": {
+        "NAttack01_0": "Quick strike", "NAttack02_0": "Wide strike",
+        "NAttack05_0": "Aerial finish", "WAttack01_0": "Quick sweep",
+        "AtkBurst02_0": "Ninja art", "AtkBurst09_0": "Shuriken rush",
+    },
+}
 FACES = {
     "face_smile": "Facial00/F_Smile01",
     "face_smirk": "Facial00/F_Sneer01",
@@ -101,7 +135,7 @@ def skeleton(code):
 
 
 def package(code, key):
-    path = FACES.get(key) or LOOPS[key]
+    path = "Battle00/B_" + key if key in ATTACKS.get(code, {}) else FACES.get(key) or LOOPS[key]
     return cityhash.package_id(f"/Game/Motion/Player/{code}_{PLAYERS[code]}/{path}")
 
 
@@ -160,7 +194,7 @@ def _tracks(data, count, bones):
 
 
 def play(game, code, key):
-    if code not in PLAYERS or (key not in LOOPS and key not in FACES):
+    if code not in PLAYERS or (key not in LOOPS and key not in FACES and key not in ATTACKS[code]):
         raise ValueError("Unknown motion")
     ref = skeleton(code)
     data = game.package(package(code, key))

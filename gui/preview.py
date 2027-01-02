@@ -1010,6 +1010,8 @@ def model(world, pid, posed=True, motion=False):
         name=pkgedit.package_name_of(pkg).rsplit("/", 1)[-1],
         vertices=n, triangles=len(index) // 3, person=person,
         marks=marks, rig=rig, code=code, loops=loops, quadruped=quadruped and person,
+        attacks=[(key, label) for key, label in playback.ATTACKS.get(code, {}).items()
+                 if game().has(playback.package(code, key))],
         expressions=expressions,
         equipment=playback.equipment(game(), code) if loops else None,
         low=seen.min(axis=0).tolist(), high=seen.max(axis=0).tolist(),

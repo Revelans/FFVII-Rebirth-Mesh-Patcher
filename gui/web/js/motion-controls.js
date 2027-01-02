@@ -16,6 +16,7 @@ export class MotionControls {
     this.move = relaxed;
     this.phase = 0;
     this.pins = new Map();
+    this.attacks = new Map();
     this.host = document.getElementById('motion');
     this.picker = h('button', { class: 'motion-picker', 'aria-controls': 'motion-list',
       onclick: () => this.open(this.list.hidden) });
@@ -125,9 +126,19 @@ export class MotionControls {
 
   // A pin holds a clip key and a time, never model data or decoded tracks.
   options() {
-    const { code, loops, quadruped } = this.rig.model.info;
+    const { code, loops, quadruped, attacks = [] } = this.rig.model.info;
     const available = m => (!m.key || loops.includes(m.key)) && !(quadruped && m.bipedOnly);
-    this.moves = [...(this.pins.get(code) || []), ...movements].filter(available);
+    // Keep a stable choice across costume changes, including a pinned frame's source.
+    const strikes = attacks.map(([key, name]) => {
+      const id = code + '/' + key;
+      if (!this.attacks.has(id)) this.attacks.set(id, {
+        key, name, group: key.startsWith('Atk') ? 'Special moves' : 'Weapon & melee',
+        loop: true, combat: true, attack: true,
+      });
+      return this.attacks.get(id);
+    });
+    const pins = (this.pins.get(code) || []).filter(p => p.attack ? strikes.includes(p.source) : available(p));
+    this.moves = [...pins, ...movements.filter(available), ...strikes];
     this.menu.setOptions(this.moves, this.rig.expressions);
   }
 
@@ -167,7 +178,7 @@ export class MotionControls {
     const { name, loop, saved } = this.move;
     const face = this.rig.expressions.find(e => e.id === this.rig.expression);
     const expressive = !!face && face.id !== 'neutral';
-    swap(this.picker, icon(saved ? 'pin' : loop ? 'walk' : 'pose'),
+    swap(this.picker, icon(saved ? 'pin' : this.move.attack ? 'sword' : loop ? 'walk' : 'pose'),
       h('span', {}, h('small', {}, expressive ? 'Face · ' + face.name : 'Pose studio'), name), icon('down'));
     this.picker.title = name;
     this.face.hidden = !face;
@@ -208,6 +219,7 @@ export class MotionControls {
       this.move = move;
       this.phase = resume?.phase ?? move.at ?? 0;
       this.rig.start();
+      if (move.attack) this.rig.measureAttack(move, clip);
       this.playing(resume?.running ?? !!move.loop);
       this.sync();
       this.draw(this.stage.calm || resume ? 1 : 0);
@@ -281,7 +293,10 @@ export class MotionControls {
 
   tick(dt) {
     if (!this.rig) return;
-    if (this.running) this.phase = (this.phase + dt * Number(this.speed.value) / this.clip.seconds) % 1;
+    // Let the wind-up become visible before advancing a short strike.
+    if (this.running && (!this.move.attack || this.blend === 1)) {
+      this.phase = (this.phase + dt * Number(this.speed.value) / this.clip.seconds) % 1;
+    }
     if (this.running || this.blend < 1) this.draw(Math.min(this.blend + dt / 0.32, 1));
     const { viewName, goal } = this.stage;
     const focus = viewName === 'face' ? this.rig.named.C_Head_a

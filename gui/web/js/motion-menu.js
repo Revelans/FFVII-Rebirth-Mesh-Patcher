@@ -1,6 +1,8 @@
 import { h, icon, swap } from './dom.js';
 
 const figures = {
+  strike: 'M3 20l5-5m-3-3 7 7m-3-5L18 3l3-1-1 4-10 10M3 7l4 1m-1-5 3 3',
+  burst: 'M12 2l2 7 7-3-5 6 6 4-8-1-2 7-2-7-8 1 6-4-5-6 7 3z',
   flourish: 'M10 4a2 2 0 1 0 .01 0M5 15l1-5 5-1 4-2 2-5M11 9l1 5-4 8m4-8 5 7M2 5q1-4 11-3',
   cliff: 'M10 2a2 2 0 1 0 .01 0M3 8l6 1 7 3M9 9l-1 5-4 5m4-5 5 5M2 21h13v2',
   treasure: 'M3 10V7q0-3 3-3h12q3 0 3 3v3M3 10h18v10H3ZM7 4v16M17 4v16M11 10v3h2v-3',
@@ -47,7 +49,8 @@ const related = { heal: 'cure', gesture: 'talk', stroll: 'walk', protect: 'guard
 
 function illustration(item, face) {
   if (item.saved) return icon('pin');
-  const key = item.key || (item.bipedOnly ? 'fitting' : 'relaxed');
+  const key = item.attack ? (item.key.startsWith('Atk') ? 'burst' : 'strike')
+    : item.key || (item.bipedOnly ? 'fitting' : 'relaxed');
   const drawing = face
     ? 'M12 2C6 2 4 6 4 11c0 6 5 11 8 11s8-5 8-11c0-5-2-9-8-9Z' + (features[item.id] || features.neutral)
     : figures[key] || figures[related[key]] || figures.idle;
@@ -80,7 +83,8 @@ export class MotionMenu {
     this.choices.clear();
     this.pages = [
       ['poses', 'Poses', moves.filter(m => !m.loop)],
-      ['animations', 'Animations', moves.filter(m => m.loop)],
+      ['animations', 'Animations', moves.filter(m => m.loop && !m.attack)],
+      ['attacks', 'Attacks', moves.filter(m => m.loop && m.attack)],
       ['face', 'Face', expressions],
     ].filter(([, , items]) => items.length).map(([id, label, items]) => {
       const face = id === 'face';
@@ -113,7 +117,7 @@ export class MotionMenu {
   }
 
   sync(move, expressionId) {
-    this.bodyTab = move.loop ? 'animations' : 'poses';
+    this.bodyTab = !move.loop ? 'poses' : move.attack ? 'attacks' : 'animations';
     for (const [choice, button] of this.choices) {
       button.setAttribute('aria-pressed', String(choice === move || choice === expressionId));
     }
@@ -123,7 +127,8 @@ export class MotionMenu {
     const active = this.pages.find(page => page.id === id) || this.pages[0];
     if (!active) return;
     this.tab = active.id;
-    this.shuffle.title = { poses: 'Random pose', animations: 'Random animation', face: 'Random expression' }[active.id];
+    this.shuffle.title = { poses: 'Random pose', animations: 'Random animation',
+      attacks: 'Random attack', face: 'Random expression' }[active.id];
     this.shuffle.setAttribute('aria-label', this.shuffle.title);
     for (const page of this.pages) {
       page.tab.setAttribute('aria-selected', String(page === active));

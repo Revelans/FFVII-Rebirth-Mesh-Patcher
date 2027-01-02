@@ -58,7 +58,8 @@ Choose Keep to cancel a deletion before saving. Once saved, there
 is no Undo. At least one outfit must remain.
 
 Select a mod to change its slot or convert it to or from Dresscode.
-Open Pose studio to try poses, animations and expressions on
-compatible costumes. For a simpler view, turn on Classic mode in Settings.
+Open Pose studio to try poses, animations and expressions. Choose Attacks
+for combat moves. Drag the slider to pause, then pin a pose for this session.
+For a simpler view, turn on Classic mode in Settings.
 
 https://github.com/Revelans/FFVII-Rebirth-Mesh-Patcher#the-app
