@@ -76,6 +76,7 @@ import os
 import shutil
 import struct
 import sys
+import threading
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
 
@@ -862,6 +863,9 @@ def _wrapper_dir(source):
 # is the only way to see what a mod is, and answering "yes" would unpack the
 # same archive again -- so the copy is kept and patched in place instead.
 _UNPACKED = {}
+_ARCHIVE_STAMPS = {}
+_RETIRED = []
+_UNPACK_LOCK = threading.Lock()
 
 
 def _unpack_to_look(arc):
@@ -870,9 +874,26 @@ def _unpack_to_look(arc):
     open. Unpacked once per run: the scan reads it, and the patch that may
     follow moves this very copy into place rather than repeating the work.
     """
-    key = os.path.normcase(os.path.abspath(arc))
-    if key in _UNPACKED:
-        return _UNPACKED[key]
+    # A saved folder scan can race a manual drop. Keep old temporary trees
+    # alive for any in-flight model reads when a download is replaced.
+    with _UNPACK_LOCK:
+        key = os.path.normcase(os.path.abspath(arc))
+        try:
+            st = os.stat(arc)
+        except OSError:
+            return None
+        stamp = st.st_size, st.st_mtime_ns
+        if key in _UNPACKED:
+            if _ARCHIVE_STAMPS.get(key) == stamp and _UNPACKED[key]:
+                return _UNPACKED[key]
+            old = _UNPACKED.pop(key)
+            if old:
+                _RETIRED.append(old)
+        _ARCHIVE_STAMPS[key] = stamp
+        return _unpack_archive(arc, key)
+
+
+def _unpack_archive(arc, key):
     import tempfile
     dst = tempfile.mkdtemp(prefix="modscan-")
     try:
@@ -890,10 +911,12 @@ def _unpack_to_look(arc):
 
 def _discard_unpacked():
     """Drop what the scan unpacked and nothing took over."""
-    for dst in _UNPACKED.values():
+    for dst in [*_UNPACKED.values(), *_RETIRED]:
         if dst:
             shutil.rmtree(dst, ignore_errors=True)
     _UNPACKED.clear()
+    _ARCHIVE_STAMPS.clear()
+    _RETIRED.clear()
 
 
 def _archive_needs(arc):

@@ -42,6 +42,7 @@ export function settings(app) {
       row('Folder', s.game ? path(s.game) : 'Not found', s.has_game && soft('Open', () => app.act('open', { what: 'game' })), soft(s.game ? 'Change' : 'Find', () => ask('game'))),
       row('Oodle library', s.oodle ? path(s.oodle) : 'Missing. The app cannot read mods without it.', soft('Change', () => ask('oodle'))),
       h('h4', {}, 'Files'),
+      row('Mod folders', 'Scan your collection at startup and when you press F5.', soft('Manage', () => openMod(app))),
       row('New versions are saved in', path(s.out_dir), soft('Open', () => app.act('open', { what: 'out' })), soft('Change', () => ask('out'))),
       row('Originals are kept in', path(s.backups), soft('Open', () => app.act('open', { what: 'backups' }))),
       s.has_game && row('Removed mods and part edit backups', path(s.storage), soft('Open', () => app.act('open', { what: 'storage' }))),
@@ -72,18 +73,73 @@ export function settings(app) {
 
 // The ways to open a mod that is not installed.
 export function openMod(app) {
+  const folders = h('div', { class: 'mod-folders' });
+  const fill = () => {
+    const focus = folders.contains(document.activeElement) ? document.activeElement.dataset.folder : null;
+    const { mod_folders: paths, folder_scan: scan } = app.state;
+    swap(folders, paths.map((d) => {
+      const label = d.split(/[\\/]/).pop() || d;
+      const nested = h('input', { type: 'checkbox', checked: !app.state.shallow_folders.includes(d),
+        'data-folder': d, 'aria-label': 'Include subfolders of ' + label,
+        onchange: async () => {
+          const state = await app.act('settings', { folder: d, include_subfolders: nested.checked });
+          if (state) {
+            app.setState(state);
+            await app.askMods();
+          }
+          fill();
+        } });
+      const view = async () => {
+        await app.askMods();
+        if (!app.mods.size || ![...app.mods.values()].some((m) => m.folder === d)) {
+          app.toast('No mods found in this folder. Try Rescan after adding files.');
+          return;
+        }
+        app.sheet.close();
+        app.panel.search.value = '';
+        app.panel.pick('folder:' + d);
+      };
+      const remove = async () => {
+        const state = await app.act('settings', { forget_folder: d });
+        if (!state) return;
+        app.setState(state);
+        fill();
+        app.toast('Removed from the library. Files kept on disk.');
+      };
+      return h('div', { class: 'saved-folder' },
+        h('div', {}, h('b', {}, label), h('label', { class: 'include-subfolders' }, nested, 'Include subfolders'),
+          h('small', {}, scan[d] || 'Waiting to scan')),
+        h('p', {}, path(d)),
+        h('div', {}, /^[1-9]/.test(scan[d]) && soft('View mods', view),
+          scan[d] !== 'Folder unavailable' && soft('Open folder', () => app.act('open', { what: 'library', folder: d })),
+          h('button', { class: 'link', title: 'Stop scanning this folder. Files stay on disk.', onclick: remove }, 'Remove')));
+    }));
+    if (focus) [...folders.querySelectorAll('input')].find((el) => el.dataset.folder === focus)?.focus({ preventScroll: true });
+  };
+  const add = async () => {
+    const got = await app.choose('library');
+    if (got?.chosen) {
+      await app.askMods();
+      fill();
+    }
+  };
   const pick = (what) => async () => {
     const got = await app.choose(what);
     if (got && got.chosen !== false) app.sheet.close();
   };
   app.sheet.open({
     title: 'Open mods',
-    text: 'Drop files anywhere in the window or choose them below. Opening a mod leaves the files untouched.',
+    text: 'Installed mods appear automatically. Add folders to keep your downloads in the library.',
     body: [
+      row('Mod folders', 'Scans on startup and F5. Archives in each folder are always included.', soft('Add folders', add)),
+      folders,
+      row('Installed mods', app.state.has_game ? path(app.state.game) : 'Choose your game folder.', soft(app.state.has_game ? 'Rescan' : 'Find game', app.state.has_game ? () => { app.act('refresh'); app.sheet.close(); } : pick('game'))),
+      h('h4', {}, 'Open once'),
       row('Downloads or mod files', 'Choose one or more .zip, .7z, .rar, .pak, .utoc or .ucas files. Keep each mod’s files together.', soft('Choose files', pick('mod'))),
-      row('Folder with variants', 'Open the whole folder to include extra outfits, textures, optional files and conversion settings.', soft('Choose folder', pick('mod_folder'))),
-      row('Installed mods', 'Scan the game’s Mods and ~mods folders.', soft(app.state.has_game ? 'Rescan' : 'Find game', app.state.has_game ? () => { app.act('refresh'); app.sheet.close(); } : pick('game')))],
+      row('Folder with variants', 'Open the whole folder to include extra outfits, textures, optional files and conversion settings.', soft('Choose folder', pick('mod_folder')))],
   });
+  app.sheet.body.addEventListener('folders', fill);
+  fill();
 }
 
 // Shown instead of anything else while the one file the app cannot bring along

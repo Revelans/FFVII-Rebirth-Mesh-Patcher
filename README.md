@@ -103,6 +103,14 @@ and **Ground shadow**.
 | Hide or bring back a hat, coat or buckle | **Edit parts**, then **Save edited copy** |
 | Check the latest output, warnings or errors | **Last result** → **View log** when available |
 
+The app finds installed mods automatically. Use **Open mods → Add folders**
+to remember one or more folders of uninstalled mods. The app scans at startup
+and on **Rescan** (F5). Clear **Include subfolders** to scan only that folder.
+Archives still open, and separately added subfolders use their own settings.
+Choose **View mods** to browse
+one folder. **Remove** stops scanning it and leaves its files on disk.
+For a one-time import, drop files into the window or use **Open once**.
+
 The library groups files by installation status. Click the path under a
 mod's title to open its location in Explorer. **Install** copies the selected
 pak set to `End\Content\Paks\~mods` or a single-container costume plugin to
@@ -152,8 +160,10 @@ edited version, open the backup folder and install the saved mod.
   name and save. The menu keeps the original and adds the edited outfit
   using its original preview image. If you saved a separate copy, install
   it in place of the previous plugin. To add another choice, edit
-  the latest copy. This works for outfits that point directly to a mesh
-  in a single costume list. Weapon and toggle entries stay unchanged.
+  the latest copy. The plugin needs one costume list. Outfits can point
+  directly to a mesh or use a player Blueprint with one local mesh.
+  When outfits share a mesh, select the menu entry to copy. The preview
+  shows the mesh and may omit Blueprint effects such as hidden wings.
 - **Manage variants → Edit parts** edits the selected outfit. Choose
   **Overwrite variant** to update the installed set and keep a backup.
   Clear **Update installed mod** to save a separate copy of the set.

@@ -247,7 +247,7 @@ class Window:
         def show():
             if not files:
                 got.extend(self.winforms.OpenFolderDialog.show(
-                    self.form, None, kind == "mod_folder", title) or [])
+                    self.form, None, kind in ("mod_folder", "library"), title) or [])
                 return
             box = self.forms.OpenFileDialog()
             box.Title = title

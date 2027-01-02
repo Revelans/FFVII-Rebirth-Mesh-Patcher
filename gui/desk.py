@@ -110,6 +110,8 @@ class Desk:
             has_game=patch._game_present(), oodle=config.OODLE_DLL,
             can_read=bool(config.OODLE_DLL), old_game=o["old_game"],
             out_dir=settings.out_dir(o), backups=patch.BACKUP_DIR,
+            mod_folders=o["mod_folders"], folder_scan=self.library.folder_scan,
+            shallow_folders=o["shallow_folders"],
             old_backups=o["old_backups"], author=o["author"],
             classic=o["classic"], calm=o["calm"],
             effects={k: o[k] for k in settings.STAGE_EFFECTS},
@@ -124,6 +126,22 @@ class Desk:
         if "forget_backup" in args:
             changes["old_backups"] = [d for d in self.options["old_backups"]
                                       if d != args["forget_backup"]]
+        if "forget_folder" in args or "include_subfolders" in args:
+            self.idle()
+            folder = args.get("forget_folder", args.get("folder"))
+            folders = self.options["mod_folders"]
+            if folder not in folders:
+                raise Problem("That folder is no longer in your library.")
+            shallow = [d for d in self.options["shallow_folders"] if d != folder]
+            if "forget_folder" in args:
+                folders = [d for d in folders if d != folder]
+            elif args["include_subfolders"] is False:
+                shallow.append(folder)
+            elif args["include_subfolders"] is not True:
+                raise Problem("Choose whether to include subfolders.")
+            self.options.update(dict(mod_folders=folders, shallow_folders=shallow))
+            self.library.refresh()
+            return self.do_state()
         if args.get("default") in ("game_dir", "oodle_dll", "out_dir"):
             changes[args["default"]] = ""
         rearrange = bool(changes.keys() - display)
@@ -161,6 +179,7 @@ class Desk:
                       oodle_folder="Choose a game or Unreal Engine folder",
                       out="Where should new versions be saved?",
                       backup="Choose a backups folder of an earlier version",
+                      library="Add folders to your mod library",
                       mod="Choose a mod", mod_folder="Choose a mod's folder")
         if what not in titles:
             raise Problem("nothing here", 404)
@@ -172,7 +191,23 @@ class Desk:
             return dict(chosen=False)
         if what in ("mod", "mod_folder"):
             return self.open(got)
-        self.take(what, got[0])
+        if what == "library":
+            self.idle()
+            folders = list(self.options["mod_folders"])
+            for path in got:
+                path = os.path.realpath(path)
+                if not os.path.isdir(path):
+                    raise Problem("That folder is no longer available.")
+                if library.game_folder(path):
+                    raise Problem("The game folder is scanned automatically. Choose a folder outside the game.")
+                if not any(patch._same_path(path, d) for d in folders):
+                    folders.append(path)
+            if folders == self.options["mod_folders"]:
+                raise Problem("Those folders are already in your library.")
+            self.options.update(dict(mod_folders=folders))
+            self.library.refresh()
+        else:
+            self.take(what, got[0])
         return dict(chosen=True, state=self.do_state())
 
     def take(self, what, path):
@@ -235,7 +270,7 @@ class Desk:
     # -- the list -------------------------------------------------------------
 
     def do_mods(self, _args=None):
-        return dict(mods=self.library.listing())
+        return dict(mods=self.library.listing(), folder_scan=self.library.folder_scan)
 
     def do_refresh(self, _args=None):
         self.idle()
@@ -587,6 +622,8 @@ class Desk:
 
     def do_open(self, args):
         what = args.get("what")
+        if what == "library" and args.get("folder") in self.options["mod_folders"]:
+            return reveal(args["folder"])
         if what == "mod":
             e = self.entry(args)
             return reveal(e.origin if e.origin and not e.made else e.utoc)

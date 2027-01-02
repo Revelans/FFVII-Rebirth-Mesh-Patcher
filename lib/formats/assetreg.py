@@ -64,6 +64,45 @@ def _fstring(text):
     return struct.pack("<i", len(raw)) + raw
 
 
+def _blueprints(data, count, names, moves):
+    """Carry over the author's Blueprint flags and tags, including parent class paths."""
+    at = 0
+
+    def integer():
+        nonlocal at
+        value, = struct.unpack_from("<I", data, at)
+        at += 4
+        return value
+
+    def fname():
+        base, number = names[integer()], integer()
+        return base + ("_" + str(number - 1) if number else "")
+
+    copies = {}
+    for _ in range(count):
+        kind, package = [fname() for _ in range(5)][2:4]
+        tags = []
+        for _ in range(integer()):
+            key = fname()
+            size, = struct.unpack_from("<i", data, at)
+            at += 4
+            end = at + (size if size >= 0 else -2 * size)
+            if package in moves and kind == "Blueprint":
+                value = data[at:end].decode("utf-8" if size >= 0 else "utf-16-le").rstrip("\0")
+                for old, new in moves.items():
+                    value = value.replace(old + ".", new + ".")
+                tags.append((key, value))
+            at = end
+        chunks = integer()
+        at += chunks * 4
+        flags = integer()
+        if package in moves and kind == "Blueprint":
+            copies[package] = dict(tags=tags, flags=flags)
+    if at != len(data) or copies.keys() != moves.keys():
+        raise ValueError("Could not locate the outfit Blueprints in the asset registry.")
+    return copies
+
+
 def build(assets, existing=None):
     """
     The registry as bytes. `assets` is one dict per asset, in order:
@@ -100,6 +139,11 @@ def build(assets, existing=None):
             at += length + 4
         if at != len(existing) or len(index) != n:
             raise ValueError("This registry's name table cannot be extended.")
+    assets = list(assets)
+    moves = {a["original"]: a["package_name"] for a in assets if "original" in a}
+    if moves:
+        copies = _blueprints(old_assets, count, list(index), moves)
+        assets = [dict(a, **copies[a["original"]]) if "original" in a else a for a in assets]
     first = len(index)
 
     def fname(text):

@@ -70,6 +70,10 @@ export class Panel {
     };
     if (!state.can_read) { say('error', 'Oodle is missing', 'Choose the library to read your mods.'); return; }
     if (this.app.switching) { say('checking', 'Switching game version', 'Checking compatibility…'); return; }
+    if (Object.values(state.folder_scan || {}).includes('Scanning…')) {
+      say('checking', 'Scanning mod folders', plural(c.all, 'mod') + ' found', bar(0, 0));
+      return;
+    }
     if (c.checking) {
       say('checking', 'Reading your mods', `${c.all - c.checking} of ${c.all}`, bar(c.all - c.checking, c.all));
       return;
@@ -80,15 +84,18 @@ export class Panel {
     const downloaded = mods.filter((m) => m.origin && m.state === 'needs_fix').length;
     const action = verb(old);
     const title = n ? `${plural(n, 'mod')} to ${action.toLowerCase()}`
-      : !c.all ? 'Open your first mod' : c.error ? 'Check unreadable mods' : 'No changes needed';
+      : !c.all ? 'No mods yet' : c.error ? 'Check files' : 'All clear';
+    const summary = n ? [n > downloaded && `${n - downloaded} installed`, downloaded && `${downloaded} not installed`].filter(Boolean).join(' · ')
+      : !c.all ? 'Drop a mod or add a folder.' : `${plural(c.all, 'mod')} checked`;
     const look = n ? 'needs_fix' : c.error ? 'error' : c.all ? 'patched' : 'none';
-    say(look, title, n ? `${n - downloaded} installed · ${downloaded} opened`
-      : !c.all ? 'Open a download or choose the game folder.' : `${c.patched} compatible · ${c.none} without meshes`,
-      h('div', { class: 'batch-actions' },
-        n ? h('button', { class: 'main warm', disabled: busy, onclick: () => review(this.app) }, icon('spark'), `${action} mods`)
-          : h('button', { class: 'soft', disabled: busy, onclick: () => this.app.openMod() }, icon('plus'), 'Open mods'),
-        h('button', { class: 'soft', disabled: busy, onclick: () => review(this.app, true) }, icon('undo'), backups ? `Restore (${backups})` : 'Restore')),
+    const restore = h('button', { class: 'soft restore', disabled: busy, onclick: () => review(this.app, true) },
+      icon('undo'), backups ? `Restore (${backups})` : 'Restore');
+    const top = say(look, title, summary,
+      n > 0 && h('div', { class: 'batch-actions' },
+        h('button', { class: 'main warm', disabled: busy, onclick: () => review(this.app) }, icon('spark'), `${action} mods`),
+        restore),
       !state.has_game && h('button', { class: 'link locate', onclick: () => this.app.choose('game') }, 'Find game folder'));
+    if (!n && c.all) top.append(restore);
     const mode = (backward) => h('button', {
       disabled: busy, class: old === backward ? 'on' : '', 'aria-pressed': String(old === backward),
       title: `Scan for game version ${target(backward)} without changing files`,
@@ -102,7 +109,7 @@ export class Panel {
     }, `${verb(backward)} · ${target(backward)}`);
     this.heroBox.prepend(h('div', { class: 'either target', role: 'group', 'aria-label': 'Target game version' }, mode(false), mode(true)));
     if (job && !busy && !['search', 'draft', 'open'].includes(job.kind)) {
-      this.heroBox.querySelector('.top').append(h('button', { class: 'link', onclick: () => this.app.card.show(job) }, 'Last result'));
+      top.querySelector('div').append(h('button', { class: 'link', onclick: () => this.app.card.show(job) }, 'Last result'));
     }
     const there = [...this.app.mods.values()].filter((m) => m.source === 'mods');
     const menu = there.some((m) => m.kind === 'framework') || !there.some((m) => m.menu);
@@ -131,6 +138,11 @@ export class Panel {
     add('error', 'Unreadable', (m) => m.state === 'error', 'error');
     add('installed', 'Installed', (m) => !m.origin);
     add('outside', 'Not installed', (m) => !!m.origin);
+    for (const d of this.app.state.mod_folders || []) {
+      const key = 'folder:' + d;
+      const n = count((m) => m.folder === d);
+      if (n || this.filter === key) out.push([key, d.split(/[\\/]/).pop() || d, n]);
+    }
     add('undo', 'Backups', (m) => m.undo);
     add('patched', 'Compatible', (m) => m.state === 'patched');
     add('dresscode', 'Dresscode', (m) => m.format === 'dresscode' && m.kind !== 'framework');
@@ -147,6 +159,7 @@ export class Panel {
     const f = this.filter;
     if (f === 'installed') return !m.origin;
     if (f === 'outside') return !!m.origin;
+    if (f.startsWith('folder:')) return m.folder === f.slice(7);
     if (f === 'undo') return m.undo;
     if (f === 'dresscode' || f === 'pak') return m.format === f && m.kind !== 'framework';
     if (f === 'needs_fix' || f === 'error' || f === 'patched') return m.state === f;
@@ -179,7 +192,7 @@ export class Panel {
 
     const words = this.search.value.toLowerCase().split(/\s+/).filter(Boolean);
     const found = [...mods.values()].filter((m) => {
-      const text = [m.title, m.author, m.key, m.origin, m.relative, ...m.who, ...m.models.map((x) => x.label)].join(' ').toLowerCase();
+      const text = [m.title, m.author, m.key, m.origin, m.folder, m.relative, ...m.who, ...m.models.map((x) => x.label)].join(' ').toLowerCase();
       return this.passes(m) && words.every((w) => text.includes(w));
     });
     const by = (a, b) => (this.newest
@@ -187,17 +200,19 @@ export class Panel {
       : (ORDER[a.state] ?? 2) - (ORDER[b.state] ?? 2) || RANK[a.kind] - RANK[b.kind]
         || a.title.localeCompare(b.title, undefined, { numeric: true }));
     const mine = found.filter((m) => m.source === 'made');
-    const dropped = found.filter((m) => m.source === 'drop' && !m.removed);
+    const dropped = found.filter((m) => m.source === 'drop' && !m.removed && !m.folder);
+    const saved = found.filter((m) => m.folder).sort(by);
     const removed = found.filter((m) => m.source === 'drop' && m.removed);
     const installed = found.filter((m) => m.source === 'mods' || m.source === 'paks').sort(by);
-    this.shown = [...mine, ...dropped, ...installed, ...removed].map((m) => m.id);
+    this.shown = [...mine, ...dropped, ...installed, ...saved, ...removed].map((m) => m.id);
 
     this.watch.disconnect();
     this.visible.clear();
     const section = (name, list) => list.length && [name && h('h3', {}, name),
       h('div', { class: 'grid' }, list.map((m) => this.tile(m)))];
     swap(this.list, section('Saved copies · Not installed', mine) || [], section('Opened · Not installed', dropped) || [],
-      section('Installed', installed) || [], section('Removed · Not installed', removed) || []);
+      section('Installed', installed) || [], section('Mod folders · Not installed', saved) || [],
+      section('Removed · Not installed', removed) || []);
     if (!this.shown.length && mods.size) {
       this.list.append(h('div', { class: 'nothing' }, h('b', {}, 'Nothing matches'), h('button', { class: 'link', onclick: () => { this.reset(); this.app.greet(); } }, 'Show everything')));
     }

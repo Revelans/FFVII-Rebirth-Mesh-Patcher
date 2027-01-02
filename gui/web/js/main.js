@@ -86,7 +86,9 @@ class App {
     while (this.stale) {
       this.stale = false;
       this.news = new Map();
-      ({ mods } = await get('mods'));
+      const result = await get('mods');
+      mods = result.mods;
+      this.state.folder_scan = result.folder_scan;
     }
     const { news } = this;
     this.news = null;
@@ -205,6 +207,12 @@ class App {
     if (e.kind === 'order') this.stale = true;
     if (!this.state) return;                // still asking for everything
     if (e.kind === 'mod') this.updateMod(e.mod);
+    else if (e.kind === 'folders') {
+      if (this.asking) this.stale = true;
+      this.state.folder_scan = e.scan;
+      this.sheet.body?.dispatchEvent(new Event('folders'));
+      this.panel.heroSoon();
+    }
     else if (e.kind === 'settled') { this.panel.fill(); this.greet(); this.panel.drawRest(); }
     else if (e.kind === 'list') this.askMods().catch(() => {});
     else if (e.kind === 'order') this.reorder(e.ids);

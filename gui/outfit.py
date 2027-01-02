@@ -19,7 +19,7 @@ from gui.server import Problem
 
 
 def choices(utoc):
-    """Offer only direct mesh entries, never a weapon or actor-based toggle."""
+    """Offer outfits with one identifiable mesh."""
     mod = preview.open_mod(utoc)
     menus = []
     for pid, classes in mod.classes.items():
@@ -30,8 +30,8 @@ def choices(utoc):
     if len(menus) != 1:
         return {}, []
     rows = menus[0]
-    return {"%016x" % cityhash.package_id(library.package_of(r["skeletal_mesh"])): r["name"]
-            for r in rows if r["skeletal_mesh"] and not r["actor"]}, [r["name"] for r in rows]
+    return {"%016x" % pid: r["name"] for r in rows
+            if (pid := library.outfit_mesh(mod, r)) is not None}, [r["name"] for r in rows]
 
 
 def _label(text):
@@ -54,6 +54,7 @@ def _append(data, source, label, path):
 def _change(data, source, label, path=None, replace=False):
     """Append a clone or edit one menu row, including shared mesh paths."""
     rows = moddata.read_outfits(data)
+    prop, key_name = ("Actor", "actor") if rows[source]["actor"] else ("SkeletalMesh", "skeletal_mesh")
     z = zen.ZenPackage(data)
     if len(z.exports) != 1:
         raise Problem("This costume list has multiple exports.")
@@ -90,7 +91,7 @@ def _change(data, source, label, path=None, replace=False):
         for pos, sub, t, meta, finish in tagged.fields(reader, stop):
             if field == "GeneralData" and tagged.base_field(sub) == "Name" and t == "StrProperty":
                 edits.append((outer, pos, reader.o, finish, _label(label)))
-            if (path and field == "SkeletalMeshData" and tagged.base_field(sub) == "SkeletalMesh"
+            if (path and field == "SkeletalMeshData" and tagged.base_field(sub) == prop
                     and meta == "SoftObjectPath"):
                 edits.append((outer, pos, reader.o, finish, struct.pack("<IIi", names.index(path), 0, 0)))
     if (label and len(edits) != (2 if path else 1)) or reader.o > end:
@@ -104,10 +105,10 @@ def _change(data, source, label, path=None, replace=False):
     expected = rows.copy()
     last = reader.o
     if path and replace:
-        expected[source] = dict(rows[source], name=label, skeletal_mesh=path)
+        expected[source] = dict(rows[source], name=label, **{key_name: path})
     elif path:
         first = last = end
-        expected.append(dict(rows[source], name=label, skeletal_mesh=path))
+        expected.append(dict(rows[source], name=label, **{key_name: path}))
     elif label:
         expected[source] = dict(rows[source], name=label)
     else:
@@ -140,7 +141,7 @@ def revise(utoc, changes):
         if value is not None and not isinstance(value, str):
             raise Problem("Invalid variant name.")
         if value != row["name"]:
-            if row["actor"] or not row["skeletal_mesh"]:
+            if library.outfit_mesh(mod, row) is None:
                 raise Problem("Only costume variants can be changed.")
             if value is not None:
                 value = value.strip()
@@ -149,7 +150,7 @@ def revise(utoc, changes):
             edits[i] = value
         if value is not None:
             names.append(value.strip().casefold())
-            if row["skeletal_mesh"] and not row["actor"]:
+            if library.outfit_mesh(mod, row) is not None:
                 active.append(dict(row, name=value))
     if not edits or not active:
         raise Problem("Keep at least one costume variant.")
@@ -158,7 +159,7 @@ def revise(utoc, changes):
     for i, value in reversed(edits.items()):
         data = _change(data, i, value or "")
     focus = next((r for r in active if r["name"] in edits.values()), active[0])
-    return mod.chunks[pid], data, "%016x" % cityhash.package_id(library.package_of(focus["skeletal_mesh"]))
+    return mod.chunks[pid], data, "%016x" % library.outfit_mesh(mod, focus)
 
 
 def _pak(path, assets):
@@ -226,14 +227,15 @@ def write(toc, edited, variant, folder, base, staged, job, coverage, generated=N
         raise Problem("Choose a Dresscode mod with a single costume list.")
     menu = merged[menus[0]]
     rows = moddata.read_outfits(menu["data"])
+    mod = preview.open_mod(str(Path(folder, base + ".utoc")))
     row = next((i for i, r in enumerate(rows) if variant.get("row", i) == i
-                and not r["actor"] and r["skeletal_mesh"]
-                and cityhash.package_id(library.package_of(r["skeletal_mesh"])) == source), None)
+                and library.outfit_mesh(mod, r) == source), None)
     if row is None:
         raise Problem("Choose a model listed as a Dresscode outfit.")
 
     parents = defaultdict(set)
-    reachable, pending = set(), [source]
+    entry = rows[row]["actor"] or rows[row]["skeletal_mesh"]
+    reachable, pending = set(), [cityhash.package_id(library.package_of(entry))]
     while pending:
         pid = pending.pop()
         if pid in reachable:
@@ -279,11 +281,16 @@ def write(toc, edited, variant, folder, base, staged, job, coverage, generated=N
         merged[ids[pid]] = dict(old, name=name, data=data, bulks=bulks,
                                 deps=[ids.get(k, k) for k in old["deps"]])
         for e in zen.ZenPackage(data).exports:
+            if e["cls"] == library.BLUEPRINT:
+                leaf = name.rsplit("/", 1)[1]
+                assets.append(dict(object_path=name+"."+leaf, package_name=name,
+                                   package_path=name.rsplit("/", 1)[0], asset_name=leaf,
+                                   class_name="Blueprint", original=old["name"]))
             if e["cls"] in classes:
                 assets.append(dict(object_path=name+"."+e["name"], package_name=name,
                                    package_path=name.rsplit("/", 1)[0], asset_name=e["name"],
                                    class_name=classes[e["cls"]], tags=[]))
-    path = rename.map_path(rows[row]["skeletal_mesh"], moves)
+    path = rename.map_path(entry, moves)
     if not any(a["object_path"].lower() == path.lower() for a in assets):
         raise Problem("The outfit does not point to a standalone mesh.")
     if variant.get("replace"):

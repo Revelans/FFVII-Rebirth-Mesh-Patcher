@@ -12,6 +12,7 @@ export async function inspectMod(app, mod) {
     title: 'Files & details', text: mod.title, about: mod.id,
     body: [
       mod.note && h('p', { class: 'setup' }, mod.note),
+      mod.folder && item('Mod folder', path(mod.folder)),
       mod.origin && item('Opened from', path(mod.origin_path)),
       item('Mod file', path(mod.relative)),
       mod.undo && item('Matching backup', path(mod.undo_dir)),
@@ -20,7 +21,7 @@ export async function inspectMod(app, mod) {
     foot: [
       h('button', { class: 'main', onclick: () => app.act('open', { what: 'mod', id: mod.id }) }, icon('folder'), 'Show in Explorer'),
       mod.origin && h('button', { class: 'link locate', onclick: () => app.act('forget', { id: mod.id }) }, `Close ${plural(group.length, 'file')} from this source`),
-      mod.origin && h('p', {}, 'Removes the group from the list. Files stay on disk.'),
+      mod.origin && h('p', {}, mod.folder ? 'Hidden until the next scan. Files stay on disk.' : 'Removes the group from the list. Files stay on disk.'),
     ],
   });
   try {
@@ -73,7 +74,7 @@ export async function parts(app, mod, base = null) {
       reset ? p.base : p.opacity, reset ? null : p.cut, reset ? p.saved : p.fades));
   };
   app.sheet.open({
-    title: base?.overwrite ? 'Edit ' + base.name : base ? 'Add variant' : 'Edit parts', about: mod.id,
+    title: base ? 'Edit ' + base.name : 'Edit parts', about: mod.id,
     text: tools,
     body: [list], foot: [mode, variantForm, target, destination, go, note],
     closed: () => { controller.abort(); app.sheet.preview = null; app.stage.point(-1); paint(true); },
@@ -82,7 +83,7 @@ export async function parts(app, mod, base = null) {
   try {
     const data = await get('parts', { id: mod.id }, signal);
     if (signal.aborted) return;
-    if (base?.overwrite || installed) {
+    if (base || installed) {
       const owners = new Map();
       for (const m of data.meshes) for (const p of m.parts) {
         if (!p.mask) continue;
@@ -191,7 +192,8 @@ export async function parts(app, mod, base = null) {
     update();
   };
   const overwriteTarget = (changed = changes()) => {
-    if (base?.overwrite) return base;
+    if (adding) return null;
+    if (base) return { ...mod.variants[base.row], ...base };
     if (!overwriting || changed.length !== 1 || !target.options.length) return null;
     const row = Number(target.value);
     const item = mod.variants[row];
@@ -220,17 +222,18 @@ export async function parts(app, mod, base = null) {
     }
     source.hidden = options.length < 2;
     const changed = selected();
-    if (overwriting) {
+    if (!base && (overwriting || adding)) {
       const pid = changed.length === 1 ? changed[0].pid : !changed.length && mod.models[app.which]?.pid;
       if (target.dataset.pid !== String(pid)) {
         target.dataset.pid = String(pid);
-        swap(target, mod.variants.flatMap((r, i) => r.pid && r.pid === pid
-          ? [h('option', { value: i }, (i + 1) + ' · ' + r.name)] : []));
+        swap(target, (mod.variants || []).flatMap((r, i) => r.pid && r.pid === pid
+          ? [h('option', { value: i }, (i + 1) + ' · ' + r.name + (r.hint ? ' · ' + r.hint : ''))] : []));
       }
-      swap(go, icon('layers'), changed.length > 1 ? 'Update installed set'
+      target.setAttribute('aria-label', adding ? 'Base variant' : 'Variant to overwrite');
+      if (overwriting) swap(go, icon('layers'), changed.length > 1 ? 'Update installed set'
         : target.options.length ? 'Overwrite variant' : 'Update installed mod');
     }
-    target.hidden = !overwriting || target.options.length < 2;
+    target.hidden = !!base || (!adding && !overwriting) || target.options.length < 2;
     const empty = changed.some((m) => m.parts.every((p) => p.off));
     go.disabled = saving || empty || !changed.length;
     note.textContent = empty ? 'Keep at least one part visible on each model.'
@@ -277,7 +280,7 @@ export async function parts(app, mod, base = null) {
   };
   let initializeMode = update;
   if (models.some((m) => !m.issue && m.outfit != null)) {
-    mode.hidden = !!base;
+    mode.hidden = false;
     const choose = (kind) => {
       adding = kind === 'add';
       overwriting = kind === 'overwrite';
@@ -294,9 +297,12 @@ export async function parts(app, mod, base = null) {
       if (adding) name.focus();
     };
     const option = (value, text) => h('button', { value, onclick: () => choose(value) }, text);
-    swap(mode, installed && option('overwrite', 'Overwrite'), option('add', 'Add variant'),
-      option('copy', installed ? 'Save copy' : 'Edit outfit'));
-    if (!base) {
+    if (base) {
+      swap(mode, option('overwrite', 'Edit existing'), option('add', 'Add variant'));
+      initializeMode = () => choose(base.overwrite ? 'overwrite' : 'add');
+    } else {
+      swap(mode, installed && option('overwrite', 'Overwrite'), option('add', 'Add variant'),
+        option('copy', installed ? 'Save copy' : 'Edit outfit'));
       mode.classList.toggle('installed', !!installed);
       // Run after the rows have initialized their slider state.
       initializeMode = () => choose(installed ? 'overwrite' : 'copy');
@@ -328,12 +334,7 @@ export async function parts(app, mod, base = null) {
   });
   swap(list, sections.length ? sections : 'No editable meshes found.');
   current = snapshot();
-  if (base) {
-    adding = !base.overwrite;
-    variantForm.hidden = !adding;
-    direct.onchange();
-    if (adding) name.focus();
-  } else initializeMode();
+  initializeMode();
   const lock = (value) => {
     saving = value;
     target.disabled = direct.disabled = value;
@@ -349,7 +350,7 @@ export async function parts(app, mod, base = null) {
       text: [previewOnly && ['Preview-only fades on ', h('b', {}, [...new Set(unsaved.map((p) => p.slot))].join(', ')),
         ' will disappear when you reopen this outfit or use it in game. '],
         direct.checked && (adding ? ['Add ', h('b', {}, name.value.trim()), ' alongside the existing outfits. Close the game first. A backup will be kept.']
-          : dest ? ['Replace ', h('b', {}, dest.name), ' in the installed set. Close the game first. A backup will be kept.']
+          : dest ? ['Replace ', h('b', {}, dest.name + (dest.hint ? ' · ' + dest.hint : '')), ' in the installed set. Close the game first. A backup will be kept.']
           : ['Close the game first. The current version will be backed up before updating ', h('b', {}, mod.file), '.'])],
       yes: direct.checked ? (adding ? 'Add variant' : dest ? 'Overwrite variant' : 'Update mod') : 'Save copy', no: 'Keep editing',
     })) return;
@@ -378,7 +379,8 @@ export async function parts(app, mod, base = null) {
     // Fork shared assets so overwriting one row cannot change its siblings.
     const isolate = dest && (mod.variants.some((r, i) => i !== dest.row && r.pid === dest.pid)
       || Object.keys(masks).some((key) => sharedMasks.has(key)));
-    const variant = adding ? { pid: source.value, name: name.value.trim(), row: base?.row }
+    const row = base?.row ?? (target.options.length ? Number(target.value) : undefined);
+    const variant = adding ? { pid: source.value, name: name.value.trim(), row }
       : isolate ? { pid: dest.pid, row: dest.row, name: dest.name, replace: true } : null;
     const focus = dest?.pid;
     if (!await app.act('without', { id: mod.id, stamp: mod.stamp, direct: direct.checked, off, cuts, masks, variant, focus })) lock(false);

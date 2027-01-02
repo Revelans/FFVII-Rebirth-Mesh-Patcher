@@ -133,7 +133,7 @@ export class Detail {
     const direct = h('input', { type: 'checkbox', checked: !mod.origin });
     const save = h('button', { class: 'main' });
     const note = h('p', { role: 'status' });
-    const rows = mod.variants.map(({ name, pid }, i) => {
+    const rows = mod.variants.map(({ name, pid, hint }, i) => {
       if (!pid) return { name };
       const index = mod.models.findIndex((m) => m.pid === pid);
       const input = h('input', { value: name, maxLength: 72, placeholder: 'Variant name',
@@ -145,12 +145,12 @@ export class Detail {
       } }, 'Edit parts');
       const add = index >= 0 && h('button', { class: 'link add-variant', onclick: () => {
         app.select(mod.id, index);
-        parts(app, mod, { pid, row: i, direct: direct.checked });
+        parts(app, mod, { pid, row: i, direct: direct.checked, name });
       } }, icon('plus'), 'Add variant');
       const el = h('div', { class: 'variant-row' },
         !app.stage.none && index >= 0 && h('button', { class: 'round', title: 'Preview ' + name,
           'aria-label': 'Preview ' + name, onclick: () => app.select(mod.id, index) }, icon('eye')),
-        h('label', { class: 'field' }, h('span', {}, (i + 1) + ' · ' + name), input),
+        h('label', { class: 'field' }, h('span', {}, (i + 1) + ' · ' + name + (hint ? ' · ' + hint : '')), input),
         h('div', { class: 'variant-actions' }, edit, add, remove));
       remove.onclick = () => {
         input.disabled = !input.disabled;

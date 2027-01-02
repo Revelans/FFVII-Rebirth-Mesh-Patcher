@@ -255,12 +255,17 @@ def rewrite(data, names=None, import_map=None, pkgid_map=None,
     for imp in extra_imports:
         out += struct.pack("<Q", imp)
 
-    # -- exports: only the ID others import this one BY is recomputed -----
+    # Blueprint exports also reference their parent class and templates
+    # directly, independently of the package import table.
     owner = new_source_name or source_name_of(pkg)
     final_name = {i: n for i, (_slot, n) in renamed.items()}
     for e in pkg.exports:
         entry = bytearray(data[pkg.exp_off + e["idx"] * 72:
                                pkg.exp_off + e["idx"] * 72 + 72])
+        if import_map:
+            for offset, field in enumerate(("outer", "cls", "super", "tmpl"), 3):
+                if e[field] in import_map:
+                    struct.pack_into("<Q", entry, offset * 8, import_map[e[field]])
         if e["idx"] in renamed:
             slot, _n = renamed[e["idx"]]
             struct.pack_into("<II", entry, 16, slot, 0)

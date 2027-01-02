@@ -9,8 +9,10 @@ Fix a costume or weapon mod
    For other versions, check compatibility first.
 
 2. Installed mods appear automatically. If the app can't find the game,
-   click "Find game folder". For a download, drag the whole mod folder
-   or ZIP into the window, or click "Open mods".
+   click "Find game folder". Use "Open mods" then "Add folders" to
+   remember your mod folders. Clear "Include subfolders" to skip nested
+   folders. Press F5 to find new downloads.
+   To open a mod once, drag its folder or ZIP into the window.
 
 3. Click "Patch mods" or "Unpatch mods". Check the selected mods and
    choose where to save them.
@@ -45,6 +47,7 @@ Leave out matching transparency add-ons and keep the original for edits.
 For installed Dresscode outfits, use Edit parts and choose Overwrite
 variant to save your changes and keep a backup. Check the outfit name
 before confirming. Add variant keeps both looks in the same set.
+If several outfits share a model, choose which one to copy from the list.
 Pieces that share part of a texture can fade together in game.
 If you save a separate copy, uninstall the old plugin before
 installing the new one.

@@ -38,6 +38,8 @@ DEFAULTS = dict(
     oodle_dll="",
     old_game=False,         # playing on 1.004 -- everything runs in reverse
     out_dir="",             # where converted copies of installed mods go
+    mod_folders=[],         # additional locations to scan for uninstalled mods
+    shallow_folders=[],     # saved folders where Include subfolders is off
     old_backups=[],         # backup folders of an earlier copy of the tool
     classic=False,
     calm=False,             # fewer effects
@@ -108,6 +110,10 @@ class Settings:
         saved = read_json("settings.json", {})
         self.values = {k: saved.get(k, v) if isinstance(saved.get(k, v), type(v))
                        else v for k, v in DEFAULTS.items()}
+        self.values["mod_folders"] = [p for p in self.values["mod_folders"]
+                                      if isinstance(p, str) and os.path.isabs(p)]
+        self.values["shallow_folders"] = [p for p in self.values["mod_folders"]
+                                          if p in self.values["shallow_folders"]]
 
     def __getitem__(self, key):
         return self.values[key]

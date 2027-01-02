@@ -43,7 +43,7 @@ PEOPLE = {pc: slots.character_name(folder)
 PLAYERS = {t: PEOPLE[pc] for t, (pc, _f) in moddata.PLAYER_TYPES.items()}
 
 # Kept answers from an app that read mods differently are not used.
-FACTS = 7
+FACTS = 8
 
 # What a texture's name says it holds: colours, or a map the game shades with,
 # which looks like nothing on its own.
@@ -105,6 +105,38 @@ def trouble_with(utoc):
 # What is in a mod
 # ---------------------------------------------------------------------------
 
+BLUEPRINT = cityhash.object_id("/Script/Engine", "BlueprintGeneratedClass", 1)
+PLAYER_CLASS = cityhash.object_id("/Script/EndGame", "EndPlayerCharacter", 1)
+
+
+def outfit_mesh(mod, row):
+    """Resolve direct outfits and single-mesh player Blueprint inheritance chains."""
+    if not row["actor"]:
+        return cityhash.package_id(package_of(row["skeletal_mesh"])) if row["skeletal_mesh"] else None
+    if row["skeletal_mesh"]:
+        return None
+    pid = cityhash.package_id(package_of(row["actor"]))
+    seen, meshes = set(), set()
+    while pid not in seen and BLUEPRINT in mod.classes.get(pid, ()):
+        seen.add(pid)
+        pkg = zen.ZenPackage(mod.package(pid))
+        cls = pkg.exports[0]
+        if cls["cls"] != BLUEPRINT or cls["name"] != mod.leaf(pid) + "_C":
+            return None
+        for ref in pkg.imports:
+            dep = mod.objects.get(ref)
+            if preview.skm.SKELETAL_MESH in mod.classes.get(dep, ()):
+                meshes.add(dep)
+        if cls["super"] == PLAYER_CLASS:
+            if len(meshes) == 1:
+                mesh = next(iter(meshes))
+                if not mod.leaf(mesh).upper().endswith("_WE"):
+                    return mesh
+            return None
+        pid = mod.objects.get(cls["super"])
+    return None
+
+
 def describe(key, utoc):
     """Everything about a mod that does not depend on the game version."""
     mod = preview.open_mod(utoc)
@@ -156,12 +188,14 @@ def describe(key, utoc):
                           if n.startswith("/") and "." in n)
         for row in moddata.read_outfits(data):
             out["outfits"] += 1
-            pid = cityhash.package_id(package_of(row["skeletal_mesh"]))
+            pid = outfit_mesh(mod, row)
             who = PLAYERS.get(row["player_type"].split("::")[-1].upper(), "")
             art = picture(host, row["preview_image"])
             rows.append((pid, row["name"], who, art))
-            variants.append(dict(name=row["name"], pid="%016x" % pid
-                                 if row["skeletal_mesh"] and not row["actor"] else None))
+            variant = dict(name=row["name"], pid="%016x" % pid if pid is not None else None)
+            if pid is not None and row["actor"]:
+                variant["hint"] = package_of(row["actor"]).split("/")[-1].replace("_", " ")
+            variants.append(variant)
     if len(menus) == 1 and any(v["pid"] for v in menus[0]):
         out["variants"] = menus[0]
 
@@ -180,6 +214,11 @@ def describe(key, utoc):
         add(pid, name.strip() or out["title"], who, art)
     # Removed rows leave their soft paths in the name table. Preserve the
     # assets but don't surface them again as unnamed outfits.
+    for path in tuple(menu_paths):
+        if BLUEPRINT in mod.classes.get(cityhash.package_id(path), ()):
+            mesh = outfit_mesh(mod, dict(actor=path, skeletal_mesh=None))
+            if mesh is not None:
+                menu_paths.add(mod.names[mesh].casefold())
     unused = {p for p in meshes if p not in seen and mod.names[p].casefold() in menu_paths} if seen else set()
     out["unused"] = ["%016x" % p for p in unused]
     rest = [p for p in meshes if p not in seen and p not in unused]
@@ -300,6 +339,7 @@ class Entry:
         self.key = key                  # what patch.py calls it
         self.utoc = os.path.abspath(utoc)
         self.origin = origin            # the dropped file it came out of
+        self.folder = None              # saved library folder, if discovered
         self.root = root                # the folder that file's contents are in
         self.made = made                # this app wrote it
         self.plugin = False             # a Dresscode mod, not a pak
@@ -380,6 +420,70 @@ def folder_info(e):
     return dict(in_place=True, backup_dir=backup)
 
 
+def game_folder(path):
+    return bool(config.GAME_DIR and patch._path_under(path, os.path.realpath(config.GAME_DIR)))
+
+
+def folder_entries(folder, roots, recursive, cancelled, issues):
+    """Discover independent sources. Never treat the entire collection as
+    one mod when patching, installing or writing a copy."""
+    excluded = patch._central_backup_dirs() | {os.path.normcase(settings.data_dir())}
+    excluded.update(os.path.normcase(settings.backups_dir(old)) for old in (False, True))
+    if config.GAME_DIR:
+        excluded.add(os.path.normcase(os.path.realpath(config.GAME_DIR)))
+    for base, dirs, files in os.walk(folder, onerror=lambda e: issues.add(e.filename)):
+        if cancelled():
+            return
+        key = os.path.normcase(base)
+        # A separately saved child owns its subtree and its own scan setting.
+        if ((base != folder and key in roots) or key in excluded
+                or os.path.basename(base).lower() in ("_patch_backups", "_unpatch_backups")
+                or os.path.normcase(os.path.realpath(base)) != key):
+            dirs.clear()
+            continue
+        if recursive:
+            dirs.sort()
+        else:
+            # A selected Dresscode plugin is itself one mod. Only follow
+            # its standard container path, never neighbouring collections.
+            if base == folder and not any(n.lower().endswith(".uplugin") for n in files):
+                dirs.clear()
+            relative = os.path.relpath(base, folder).lower()
+            child = {".": "content", "content": "paks",
+                     os.path.join("content", "paks"): "windowsnoeditor"}.get(relative)
+            dirs[:] = [d for d in dirs if d.lower() == child]
+            if base != folder:
+                files = [n for n in files if child is None and n.lower().endswith(".utoc")]
+        for name in sorted(files):
+            if cancelled():
+                return
+            src = os.path.join(base, name)
+            if not (name.lower().endswith(".utoc") or drops.is_archive(src)):
+                continue
+            if os.path.islink(src):
+                continue
+            if name.lower().endswith(".utoc"):
+                plugin = analyse.find_uplugin(src)
+                origin = os.path.dirname(plugin) if plugin else src
+                yield Entry(os.path.splitext(name)[0], src, origin, origin)
+            else:
+                try:
+                    # A Downloads folder may contain unrelated large archives.
+                    names = drops.archive_listing(src)
+                    if not any(n.lower().endswith(".utoc") or drops.is_archive(n) for n in names):
+                        continue
+                    if cancelled():
+                        return
+                    root = patch._unpack_to_look(src)
+                    if not root:
+                        issues.add(src)
+                        continue
+                    for mod, utoc in patch.find_mods([root]).items():
+                        yield Entry(mod, utoc, src, root)
+                except (OSError, ValueError):
+                    issues.add(src)
+
+
 class Library:
     """
     The list. Whoever changes it tells the page before letting go of the lock,
@@ -393,6 +497,9 @@ class Library:
         self.entries = {}               # id -> Entry, in display order
         self.busy = 0
         self.closed = False
+        self.generation = 0
+        self.folder_scan = {}
+        self.discovery = concurrent.futures.ThreadPoolExecutor(max_workers=1)
         saved = settings.read_json("library.json", {})
         self.kept = saved.get("mods", {}) if saved.get("facts") == FACTS else {}
         # Two, however many the processor could run: Python runs one at a time,
@@ -432,8 +539,7 @@ class Library:
     # -- finding ------------------------------------------------------------
 
     def refresh(self):
-        """Look for installed mods again. Returns at once; what each one is
-        arrives as events."""
+        """List installed mods first. Discover saved folders in the background."""
         self.know_the_slots()
         # Without the Oodle library nothing can be read, and a list of nothing
         # but failures would only be in the way of saying so.
@@ -442,20 +548,81 @@ class Library:
         preview.stock_the_shelf(list(found.values()))
         patch._avail = None             # which companion mods are installed
         with self.lock:
+            self.generation += 1
             old = self.entries
             self.entries = {}
             fresh = [Entry(k, u) for k, u in found.items()]
             for e in fresh:
                 self.entries[e.id] = e
             for e in old.values():
-                if e.origin and e.id not in self.entries:
+                if e.origin and not e.folder and e.id not in self.entries:
                     e.state, e.undo = "checking", None
                     self.entries[e.id] = e
+            folders = self.options["mod_folders"] if config.OODLE_DLL else []
+            self.folder_scan = {d: "Scanning…" for d in folders}
+            self.send("folders", scan=self.folder_scan)
+            if folders:
+                self.busy += 1
+                self.discovery.submit(self._discover, self.generation, folders,
+                                      set(self.options["shallow_folders"]))
             self.send("list")
             # Still under the lock: whenever nothing is left to read, what is
             # known about mods that are not in the list is thrown away, and
             # these have not been looked at yet.
             self.check(list(self.entries.values()))
+
+    def _discover(self, generation, folders, shallow):
+        def cancelled():
+            return self.closed or generation != self.generation
+
+        def publish(batch):
+            # Let the reader pool and the UI start on large collections
+            # while the scanner continues unpacking later archives.
+            with self.lock:
+                if cancelled():
+                    return 0
+                fresh = []
+                for e in batch:
+                    if e.id not in self.entries:
+                        self.entries[e.id] = e
+                        fresh.append(e)
+                if fresh:
+                    self.send("list")
+                    self.check(fresh)
+                return len(fresh)
+
+        roots = {os.path.normcase(d) for d in folders}
+        try:
+            for folder in folders:
+                if cancelled():
+                    return
+                issues, pending, count = set(), [], 0
+                status = ""
+                try:
+                    if not os.path.isdir(folder):
+                        status = "Folder unavailable"
+                    elif game_folder(folder):
+                        status = "Managed by the game"
+                    else:
+                        for entry in folder_entries(folder, roots, folder not in shallow, cancelled, issues):
+                            entry.folder = folder
+                            pending.append(entry)
+                            if len(pending) == 10:
+                                count += publish(pending)
+                                pending.clear()
+                except (OSError, ValueError):
+                    issues.add(folder)
+                count += publish(pending)
+                with self.lock:
+                    if cancelled():
+                        return
+                    status = status or ("1 mod" if count == 1 else f"{count} mods")
+                    if issues:
+                        status += f" · {len(issues)} unreadable"
+                    self.folder_scan = {**self.folder_scan, folder: status}
+                    self.send("folders", scan=self.folder_scan)
+        finally:
+            self._finished()
 
     def add_drop(self, root, found, origin, made=False, called=None):
         """Entries for a dropped file or folder, or for something the app just
@@ -514,7 +681,7 @@ class Library:
             self.busy += len(entries)
             for e in entries:
                 self.pool.submit(self._check, e)
-            if not entries:
+            if not self.busy:
                 self.pool.submit(self._settled)
 
     def _check(self, e):
@@ -523,11 +690,14 @@ class Library:
                 self.read(e)
                 self.announce(e)
         finally:
-            with self.lock:
-                self.busy -= 1
-                last = self.busy == 0
-            if last:
-                self._settled()
+            self._finished()
+
+    def _finished(self):
+        with self.lock:
+            self.busy -= 1
+            last = not self.busy and not self.closed
+        if last:
+            self._settled()
 
     def _settled(self):
         self.save()
@@ -582,15 +752,15 @@ class Library:
     def save(self):
         with self.lock:
             live = {f"{e.id}-{e.stamp}" for e in self.entries.values()
-                    if not e.origin}
+                    if not e.origin or e.folder}
+            portraits = {f"{e.id}-{e.stamp}" for e in self.entries.values()}
             self.kept = {k: v for k, v in self.kept.items() if k in live}
             # A copy, as other mods may well be read while it is written.
             kept = dict(facts=FACTS,
                         mods={k: dict(v) for k, v in self.kept.items()})
         try:
             settings.write_json("library.json", kept)
-            pictures.tidy(live | {f"{e.id}-{e.stamp}"
-                                  for e in self.entries.values()})
+            pictures.tidy(portraits)
         except OSError:
             pass                        # a full disk costs speed, not mods
 
@@ -600,6 +770,7 @@ class Library:
         with self.lock:
             self.closed = True
             self.pool.shutdown(wait=False, cancel_futures=True)
+        self.discovery.shutdown(cancel_futures=True)
         self.save()
 
     # -- telling ------------------------------------------------------------
@@ -640,6 +811,7 @@ class Library:
             removed=bool(e.origin and config.GAME_DIR and patch._path_under(
                 e.utoc, os.path.join(config.GAME_DIR, "End", "Mesh Patcher", "Removed"))),
             origin_path=e.origin or "", file=e.utoc, undo_dir=e.undo or "",
+            folder=e.folder,
             relative=(os.path.relpath(e.utoc, e.root) if e.root and os.path.isdir(e.root)
                       else os.path.basename(e.utoc) if e.origin else e.utoc),
             copy_dir=patch._wrapper_dir(e.origin) if e.origin else "",

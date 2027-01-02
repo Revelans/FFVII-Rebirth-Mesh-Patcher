@@ -4,6 +4,8 @@
 .hero .target { margin-bottom: 8px; padding: 2px; background: rgba(4, 12, 21, .4); }
 .hero .target button { padding: 5px; }
 .hero .top .link { font-size: 12px; }
+.hero .top .restore { flex: none; gap: 5px; padding-inline: 10px; white-space: nowrap; }
+.hero .top .restore svg { width: 15px; height: 15px; }
 #sheet .menu-tabs { display: flex; top: -6px; position: sticky; z-index: 2; background: #112332; margin-bottom: 12px; }
 .menu-tabs button { flex: 1; padding: 8px 3px; white-space: nowrap; }
 .hero .orb.big { width: 34px; height: 34px; }
